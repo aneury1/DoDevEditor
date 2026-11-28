@@ -1,0 +1,11 @@
+{
+  "id": "com.dodev.httpclient",
+  "name": "HTTP Client",
+  "version": "2.0.0-alpha.3",
+  "sdkVersion": 2,
+  "entry": {
+    "linux": "httpclient.so",
+    "windows": "httpclient.dll",
+    "macos": "httpclient.dylib"
+  }
+}

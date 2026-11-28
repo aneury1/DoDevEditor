@@ -1,0 +1,11 @@
+{
+  "id": "com.dodev.qrcode",
+  "name": "QR Code",
+  "version": "2.0.0-alpha.3",
+  "sdkVersion": 2,
+  "entry": {
+    "linux": "qrcode.so",
+    "windows": "qrcode.dll",
+    "macos": "qrcode.dylib"
+  }
+}

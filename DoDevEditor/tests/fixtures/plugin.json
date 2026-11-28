@@ -1,0 +1,1 @@
+{"id":"com.simpletran.badfixture","name":"Bad fixture","sdkVersion":2,"entry":{"linux":"bad.so","windows":"bad.dll","macos":"bad.dylib"}}

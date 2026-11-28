@@ -1,0 +1,4 @@
+@PACKAGE_INIT@
+include("${CMAKE_CURRENT_LIST_DIR}/DoDevSDKTargets.cmake")
+
+set(DoDevSDK_DEPENDENCY_MODULE "${CMAKE_CURRENT_LIST_DIR}/DoDevDependencies.cmake")

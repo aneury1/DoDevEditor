@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.21)
+project(DoDevSDK VERSION 2.0.0 LANGUAGES C CXX)
+# Pin the default even when the compiler defaults to C++20 or newer.
+# Explicit -DCMAKE_CXX_STANDARD=20/23 overrides remain supported.
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+ set(CMAKE_CXX_STANDARD 17)
+endif()
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+add_library(DoDevSDK INTERFACE)
+add_library(DoDev::SDK ALIAS DoDevSDK)
+set_target_properties(DoDevSDK PROPERTIES EXPORT_NAME SDK)
+target_include_directories(DoDevSDK INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_compile_features(DoDevSDK INTERFACE cxx_std_17)
+# Source files use UTF-8 literals; keep MSVC independent of the OS code page.
+target_compile_options(DoDevSDK INTERFACE "$<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>" "$<$<COMPILE_LANG_AND_ID:C,MSVC>:/utf-8>")
+install(TARGETS DoDevSDK EXPORT DoDevSDKTargets)
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(EXPORT DoDevSDKTargets NAMESPACE DoDev:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/DoDevSDK)
+configure_package_config_file(cmake/DoDevSDKConfig.cmake.in ${CMAKE_CURRENT_BINARY_DIR}/DoDevSDKConfig.cmake INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/DoDevSDK)
+write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/DoDevSDKConfigVersion.cmake VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/DoDevSDKConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/DoDevSDKConfigVersion.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/DoDevSDK)
+
+install(FILES cmake/DoDevDependencies.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/DoDevSDK)

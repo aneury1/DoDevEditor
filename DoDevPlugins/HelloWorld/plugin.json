@@ -1,0 +1,1 @@
+{"id":"com.simpletran.helloworld","name":"Hello World","version":"1.0.0","sdkVersion":2,"entry":{"linux":"helloworld.so","windows":"helloworld.dll","macos":"helloworld.dylib"}}

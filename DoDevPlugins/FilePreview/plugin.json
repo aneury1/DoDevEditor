@@ -1,0 +1,11 @@
+{
+  "id": "com.dodev.filepreview",
+  "name": "File Preview",
+  "version": "2.0.0-alpha.3",
+  "sdkVersion": 2,
+  "entry": {
+    "linux": "filepreview.so",
+    "windows": "filepreview.dll",
+    "macos": "filepreview.dylib"
+  }
+}

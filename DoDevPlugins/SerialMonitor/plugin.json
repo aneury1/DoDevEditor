@@ -1,0 +1,11 @@
+{
+  "id": "com.dodev.serialmonitor",
+  "name": "Serial Monitor",
+  "version": "2.0.0-alpha.3",
+  "sdkVersion": 2,
+  "entry": {
+    "linux": "serialmonitor.so",
+    "windows": "serialmonitor.dll",
+    "macos": "serialmonitor.dylib"
+  }
+}

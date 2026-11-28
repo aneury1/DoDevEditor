@@ -1,0 +1,1 @@
+{"id":"com.dodev.githistory","name":"Git History","version":"2.0.0-alpha.2","sdkVersion":2,"entry":{"linux":"githistory.so","windows":"githistory.dll","macos":"githistory.dylib"}}

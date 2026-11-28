@@ -1,0 +1,11 @@
+{
+  "id": "com.dodev.remotejournal",
+  "name": "Remote Journal",
+  "version": "2.0.0-alpha.3",
+  "sdkVersion": 2,
+  "entry": {
+    "linux": "remotejournal.so",
+    "windows": "remotejournal.dll",
+    "macos": "remotejournal.dylib"
+  }
+}

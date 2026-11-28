@@ -1,0 +1,13 @@
+DoDevEditor 6.0.0-alpha.7 — Windows dependency preparation
+Linux Release headless build: 12/12 bundled plugins built using installed dependencies.
+CTest: 19/19 passed (16 inherited tests and installed/missing/forced resolver fixtures).
+Standalone DoDevSDK install and independent DoDevPlugins build: all 12 compiled.
+Offline resolver fixtures exercise the Windows selection policy with the Linux host
+compiler and local dummy C libraries, not the actual upstream dependency sources.
+GitHub release metadata supplied the source URLs and SHA-256 pins. The environment
+cannot resolve github.com, so actual downloads and compilation of the pinned
+archives were not exercised. No native Windows toolchain, PowerShell runtime or
+wxWidgets development package is installed here. MSVC/MinGW, native GUI and Windows
+runtime verification remain pending. No plugin ABI changes. Prior feature gaps
+(e.g. POSIX-only Remote Journal SSH backend) remain unchanged.
+See docs/ALPHA7_WINDOWS_DEPENDENCIES.md.

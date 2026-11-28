@@ -1,0 +1,11 @@
+{
+  "id": "com.dodev.dockermanager",
+  "name": "Docker Manager",
+  "version": "2.0.0-alpha.3",
+  "sdkVersion": 2,
+  "entry": {
+    "linux": "dockermanager.so",
+    "windows": "dockermanager.dll",
+    "macos": "dockermanager.dylib"
+  }
+}

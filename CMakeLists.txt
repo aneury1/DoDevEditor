@@ -1,26 +1,23 @@
 cmake_minimum_required(VERSION 3.21)
-project(DoDevEditor VERSION 5.3.1 LANGUAGES C CXX)
-
-# All paths in these modules are relative to the project root. Modules
-# deliberately use include() so existing target names and paths are preserved.
-include(GNUInstallDirs)
-include(cmake/BuildOptions.cmake)
-include(cmake/ProjectHelpers.cmake)
-include(cmake/Dependencies.cmake)
-
-# Framework-independent libraries and bundled native extensions.
-include(cmake/CoreTargets.cmake)
-include(cmake/PluginTargets.cmake)
-
-# Desktop application and installation rules.
-if(DODEV_BUILD_GUI)
-    include(cmake/WxFrontend.cmake)
+project(DoDevV2 LANGUAGES C CXX)
+# Pin the default even when the compiler defaults to C++20 or newer.
+# Explicit -DCMAKE_CXX_STANDARD=20/23 overrides remain supported.
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+ set(CMAKE_CXX_STANDARD 17)
 endif()
-include(cmake/InstallTargets.cmake)
-
-# Tests are optional and can run without wxWidgets.
-if(DODEV_BUILD_TESTS)
-    enable_testing()
-    include(cmake/TestTargets.cmake)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(DODEV_BUILD_EXAMPLE "Build bundled independent V2 plugins" ON)
+enable_testing()
+set(DODEV_PLUGIN_STAGE "${CMAKE_BINARY_DIR}/plugins-v2")
+message(STATUS "[V2 plugins] Build V2 plugin suite: ${DODEV_BUILD_EXAMPLE}")
+add_subdirectory(DoDevSDK)
+set(DoDevSDK_DEPENDENCY_MODULE "${CMAKE_CURRENT_SOURCE_DIR}/DoDevSDK/cmake/DoDevDependencies.cmake")
+include("${DoDevSDK_DEPENDENCY_MODULE}")
+if(WIN32 AND DODEV_FORCE_FETCH_DEPS)
+ set(DODEV_WX_FORCE_FETCH ON)
 endif()
-include(cmake/BuildSummary.cmake)
+if(DODEV_BUILD_EXAMPLE)
+ add_subdirectory(DoDevPlugins)
+endif()
+add_subdirectory(DoDevEditor)

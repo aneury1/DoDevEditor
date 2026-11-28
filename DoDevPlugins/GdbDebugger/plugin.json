@@ -1,0 +1,11 @@
+{
+  "id": "com.dodev.gdbdebugger",
+  "name": "GDB Debugger",
+  "version": "2.0.0-alpha.3",
+  "sdkVersion": 2,
+  "entry": {
+    "linux": "gdbdebugger.so",
+    "windows": "gdbdebugger.dll",
+    "macos": "gdbdebugger.dylib"
+  }
+}
