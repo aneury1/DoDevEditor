@@ -1,5 +1,11 @@
 #include <dodev/v2/Utf8Path.h>
 // Native frontend for the V2 host. No plugin-specific includes or linkage.
+#include "WxSyntaxSettings.h"
+#include "WxTerminal.h"
+#include "WxV2Theme.h"
+#include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <dodev/sdk/TableData.h>
 #include <dodev/v2/BackgroundResult.h>
 #include <dodev/v2/CoreSettings.h>
@@ -10,6 +16,10 @@
 #include <dodev/v2/ViewDiff.h>
 #include <dodev/v2/WorkspaceFiles.h>
 #include <dodev/v2/WorkspaceSearch.h>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <set>
 #include <wx/accel.h>
 #include <wx/aui/aui.h>
 #include <wx/checklst.h>
@@ -33,38 +43,30 @@
 #include <wx/treectrl.h>
 #include <wx/weakref.h>
 #include <wx/wx.h>
-
-#include <algorithm>
-#include <cctype>
-#include <functional>
-#include <map>
-#include <set>
-
-#include "WxTerminal.h"
-#include "WxV2Theme.h"
 using namespace dodev::v2;
 namespace {
-wxString W(const std::string& s) {
+wxString W(const std::string &s) {
   return wxString::FromUTF8(s.data(), s.size());
 }
-std::string S(const wxString& s) {
+std::string S(const wxString &s) {
   auto a = s.ToUTF8();
   return a.data() ? std::string(a.data(), a.length()) : std::string();
 }
-wxString P(const fs::path& p) { return W(pathToUtf8(p)); }
-fs::path F(const wxString& p) { return pathFromUtf8(S(p)); }
+wxString P(const fs::path &p) { return W(pathToUtf8(p)); }
+fs::path F(const wxString &p) { return pathFromUtf8(S(p)); }
 class StaticHtml final : public wxHtmlWindow {
   wxString source_, lastBackground_, lastForeground_;
 
- public:
-  explicit StaticHtml(wxWindow* p) : wxHtmlWindow(p, wxID_ANY) {
-    Bind(wxEVT_HTML_LINK_CLICKED, [](wxHtmlLinkEvent&) {});
+public:
+  explicit StaticHtml(wxWindow *p) : wxHtmlWindow(p, wxID_ANY) {
+    Bind(wxEVT_HTML_LINK_CLICKED, [](wxHtmlLinkEvent &) {});
   }
-  void content(const wxString& html) { source_ = html; }
-  void palette(const wxColour& bg, const wxColour& fg) {
+  void content(const wxString &html) { source_ = html; }
+  void palette(const wxColour &bg, const wxColour &fg) {
     auto b = bg.GetAsString(wxC2S_HTML_SYNTAX),
          f = fg.GetAsString(wxC2S_HTML_SYNTAX);
-    if (b == lastBackground_ && f == lastForeground_) return;
+    if (b == lastBackground_ && f == lastForeground_)
+      return;
     lastBackground_ = b;
     lastForeground_ = f;
     auto html = source_;
@@ -83,61 +85,95 @@ class StaticHtml final : public wxHtmlWindow {
     SetForegroundColour(fg);
   }
 
- protected:
-  wxHtmlOpeningStatus OnOpeningURL(wxHtmlURLType, const wxString&,
-                                   wxString*) const override {
+protected:
+  wxHtmlOpeningStatus OnOpeningURL(wxHtmlURLType, const wxString &,
+                                   wxString *) const override {
     return wxHTML_BLOCK;
   }
 };
 class TerminalPane : public wxPanel {
- public:
+public:
   std::shared_ptr<dodev::AsyncTerminal> transport =
       std::make_shared<dodev::AsyncTerminal>();
-  dodev::AsyncTerminal& session = *transport;
+  dodev::AsyncTerminal &session = *transport;
   dodev::TerminalScreen screen;
-  WxTerminal* widget = nullptr;
+  WxTerminal *widget = nullptr;
   fs::path cwd;
   std::string shell;
+  TerminalProfile profile;
   bool startingMessage = false;
-  TerminalPane(wxWindow* parent, fs::path dir, const CoreSettings& c)
-      : wxPanel(parent), cwd(std::move(dir)), shell(c.shell) {
+  std::chrono::steady_clock::time_point requested;
+  TerminalPane(wxWindow *parent, fs::path dir, const CoreSettings &c,
+               TerminalProfile p)
+      : wxPanel(parent), cwd(std::move(dir)), shell(c.shell),
+        profile(std::move(p)) {
     screen.setScrollbackLimit(c.scrollback);
     widget = new WxTerminal(this, session, screen, [this] { return start(); });
-    auto* s = new wxBoxSizer(wxVERTICAL);
+    auto *s = new wxBoxSizer(wxVERTICAL);
+    auto *bar = new wxBoxSizer(wxHORIZONTAL);
+    bar->Add(new wxStaticText(this, wxID_ANY, W(profile.name)), 1,
+             wxALIGN_CENTER_VERTICAL | wxALL, 4);
+    auto *copy = new wxButton(this, wxID_ANY, "Copy");
+    auto *exportBtn = new wxButton(this, wxID_ANY, "Export Output...");
+    bar->Add(copy, 0, wxALL, 2);
+    bar->Add(exportBtn, 0, wxALL, 2);
+    s->Add(bar, 0, wxEXPAND);
     s->Add(widget, 1, wxEXPAND);
     SetSizer(s);
+    copy->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { widget->copy(); });
+    exportBtn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+      try {
+        exportOutput();
+      } catch (const std::exception &e) {
+        wxMessageBox(W(e.what()), "Export", wxOK | wxICON_ERROR, this);
+      }
+    });
   }
   bool start() {
-    if (session.running()) return true;
+    if (session.running())
+      return true;
     screen.resetSession();
     startingMessage = true;
-    screen.feed("Starting terminal...\r\n");
+    requested = std::chrono::steady_clock::now();
+    screen.feed("Starting " + profile.name + "...\r\n");
     widget->Refresh();
-    if (!session.start(cwd, shell)) return false;
-    widget->resizeTerminal();
-    return true;
+    return session.start(cwd, shell, profile.argv);
   }
   void restart() {
-    if (session.starting()) return;
+    if (session.starting())
+      return;
     screen.resetSession();
     startingMessage = true;
+    requested = std::chrono::steady_clock::now();
     screen.feed("Restarting terminal...\r\n");
-    session.restart(cwd, shell);
+    session.restart(cwd, shell, profile.argv);
     widget->resizeTerminal();
     widget->Refresh();
   }
   void poll() {
-    if (startingMessage && !session.starting()) {
-      startingMessage = false;
-      screen.resetSession();
-      widget->Refresh();
-    }
-    if (session.starting()) return;
+    if (session.starting())
+      return;
     auto out = session.takeOutput(32768);
     if (!out.empty()) {
+      if (startingMessage) {
+        startingMessage = false;
+        SlowOperation::record(F(wxGetHomeDir()) / ".dodev" / "performance.log",
+                              "terminal.first-output",
+                              std::chrono::steady_clock::now() - requested);
+        screen.resetSession();
+      }
       screen.feed(out);
       widget->Refresh();
     }
+  }
+  void exportOutput() {
+    poll();
+    wxFileDialog d(this, "Export terminal output", wxEmptyString,
+                   "terminal.txt", "Text files (*.txt)|*.txt|All files|*",
+                   wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+    if (d.ShowModal() != wxID_OK)
+      return;
+    screen.exportText(F(d.GetPath()));
   }
 };
 // AUI books provide native close buttons and retain page identity when
@@ -148,7 +184,7 @@ class Frame : public wxFrame, public wxEventFilter {
   Host host_{home_};
   CoreSettings config_;
   wxTimer timer_{this};
-  std::vector<TerminalPane*> terminals_;
+  std::vector<TerminalPane *> terminals_;
   std::vector<std::shared_ptr<dodev::AsyncTerminal>> retiredTerminals_;
   std::shared_ptr<BackgroundResult<SearchResult>> searchJob_;
   std::shared_ptr<BackgroundResult<FileIndex>> indexJob_;
@@ -157,17 +193,20 @@ class Frame : public wxFrame, public wxEventFilter {
   std::string nativeThemeName_;
   bool themeQueued_ = false, fullThemeQueued_ = false;
   std::vector<wxWeakRef<wxWindow>> pendingThemeWindows_;
-  void queueTheme(wxWindow* w, bool full = false) {
-    if (closing_) return;
+  void queueTheme(wxWindow *w, bool full = false) {
+    if (closing_)
+      return;
     if (full)
       fullThemeQueued_ = true;
     else if (w)
       pendingThemeWindows_.emplace_back(w);
-    if (themeQueued_) return;
+    if (themeQueued_)
+      return;
     themeQueued_ = true;
     CallAfter([this] {
       themeQueued_ = false;
-      if (closing_) return;
+      if (closing_)
+        return;
       auto pending = std::move(pendingThemeWindows_);
       pendingThemeWindows_.clear();
       const bool full = fullThemeQueued_;
@@ -177,63 +216,225 @@ class Frame : public wxFrame, public wxEventFilter {
       else {
         // Coalesce children under queued parents; never retain raw window
         // pointers across events.
-        std::set<wxWindow*> roots;
-        for (auto& ref : pending)
-          if (auto* p = ref.get()) roots.insert(p);
-        for (auto* p : roots) {
+        std::set<wxWindow *> roots;
+        for (auto &ref : pending)
+          if (auto *p = ref.get())
+            roots.insert(p);
+        for (auto *p : roots) {
           bool covered = false;
-          for (auto* parent = p->GetParent(); parent;
+          for (auto *parent = p->GetParent(); parent;
                parent = parent->GetParent())
             if (roots.count(parent)) {
               covered = true;
               break;
             }
-          if (!covered) theme(p);
+          if (!covered)
+            theme(p);
         }
       }
     });
   }
   void pollJobs() {
-    for (auto* t : terminals_) t->poll();
+    for (auto *t : terminals_)
+      t->poll();
     retiredTerminals_.erase(
         std::remove_if(retiredTerminals_.begin(), retiredTerminals_.end(),
-                       [](const auto& t) { return t->finished(); }),
+                       [](const auto &t) { return t->finished(); }),
         retiredTerminals_.end());
-    if (host_.pollJobs()) refresh();
+    if (host_.pollJobs())
+      refresh();
     pollSearch();
     pollIndex();
+    if (auto *e = dynamic_cast<SyntaxEditor *>(active()))
+      e->pollSyntax();
   }
   unsigned terminalSequence_ = 0;
   void saveCore() { config_.save(home_ / "settings.json"); }
-  void newTerminal() {
-    showPane("output", true);
-    auto* t = new TerminalPane(
-        output_, root_.empty() ? F(wxGetHomeDir()) : root_, config_);
+  wxMenu *recentFilesMenu_ = nullptr, *recentFoldersMenu_ = nullptr;
+  std::map<int, std::string> recentFileActions_, recentFolderActions_;
+  bool recentMenusQueued_ = false;
+  void populateRecentMenu(wxMenu *menu, const RecentPaths &paths,
+                          std::map<int, std::string> &actions) {
+    if (!menu)
+      return;
+    actions.clear();
+    while (menu->GetMenuItemCount())
+      menu->Destroy(menu->FindItemByPosition(0));
+    if (paths.empty()) {
+      auto *item = menu->Append(wxID_ANY, "(No recent items)");
+      item->Enable(false);
+    } else {
+      for (const auto &path : paths) {
+        // A path is data, never a mnemonic or accelerator.
+        auto label = W(path);
+        label.Replace("&", "&&");
+        label.Replace("\t", " ");
+        label.Replace("\n", " ");
+        label.Replace("\r", " ");
+        auto *item = menu->Append(wxID_ANY, label);
+        actions.emplace(item->GetId(), path);
+      }
+      menu->AppendSeparator();
+    }
+    auto *clear = menu->Append(wxID_ANY, "Clear History");
+    clear->Enable(!paths.empty());
+    actions.emplace(clear->GetId(), std::string{});
+  }
+  void refreshRecentMenus() {
+    populateRecentMenu(recentFilesMenu_, config_.recentFiles,
+                       recentFileActions_);
+    populateRecentMenu(recentFoldersMenu_, config_.recentFolders,
+                       recentFolderActions_);
+  }
+  void recentChanged() {
+    if (!recentMenusQueued_) {
+      recentMenusQueued_ = true;
+      CallAfter([this] {
+        recentMenusQueued_ = false;
+        if (!closing_)
+          refreshRecentMenus();
+      });
+    }
+    // A history write failure must not undo an already opened document or
+    // workspace.
+    try {
+      saveCore();
+    } catch (const std::exception &e) {
+      SetStatusText(W(std::string("Cannot save recent history: ") + e.what()));
+    }
+  }
+  void rememberRecent(const fs::path &p, bool folder) {
+    if (rememberRecentPath(folder ? config_.recentFolders : config_.recentFiles,
+                           p))
+      recentChanged();
+  }
+  void addRecentMenus(wxMenu *file) {
+    recentFilesMenu_ = new wxMenu;
+    recentFoldersMenu_ = new wxMenu;
+    file->AppendSubMenu(recentFilesMenu_, "Recent Files");
+    file->AppendSubMenu(recentFoldersMenu_, "Recent Folders");
+    auto bind = [this](wxMenu *menu, bool folder) {
+      menu->Bind(wxEVT_MENU, [this, folder](wxCommandEvent &event) {
+        const auto &actions =
+            folder ? recentFolderActions_ : recentFileActions_;
+        auto i = actions.find(event.GetId());
+        if (i == actions.end()) {
+          event.Skip();
+          return;
+        }
+        auto path = i->second; // Copy before updating history.
+        action([&] {
+          if (path.empty()) {
+            auto &list = folder ? config_.recentFolders : config_.recentFiles;
+            list.clear();
+            recentChanged();
+            return;
+          }
+          if (folder)
+            changeFolder(false, pathFromUtf8(path));
+          else
+            openFile(pathFromUtf8(path));
+        });
+      });
+    };
+    bind(recentFilesMenu_, false);
+    bind(recentFoldersMenu_, true);
+    refreshRecentMenus();
+  }
+  std::vector<TerminalProfile> profiles(const CoreSettings &c) const {
+    auto p = terminalProfiles();
+    p.insert(p.end(), c.customTerminalProfiles.begin(),
+             c.customTerminalProfiles.end());
+    return p;
+  }
+  void newTerminal(const std::string &name = {}) {
+    auto available = profiles(config_);
+    auto desired = name.empty() ? config_.defaultTerminalProfile : name;
+    auto i = std::find_if(available.begin(), available.end(),
+                          [&](const auto &p) { return p.name == desired; });
+    auto profile = i == available.end() ? available.front() : *i;
+    SlowOperation timing(home_ / "performance.log", "terminal.create");
+    auto *t = new TerminalPane(
+        output_, root_.empty() ? F(wxGetHomeDir()) : root_, config_, profile);
     terminals_.push_back(t);
-    output_->AddPage(t, W("Terminal " + std::to_string(++terminalSequence_)),
-                     true);
+    t->start();
+    output_->AddPage(
+        t, W(profile.name + " " + std::to_string(++terminalSequence_)), true);
+    showPane("output", true);
     theme(t);
     output_->Layout();
     t->Layout();
-    t->start();
+    t->widget->resizeTerminal();
     t->widget->SetFocus();
   }
-  TerminalPane* selectedTerminal() {
-    return dynamic_cast<TerminalPane*>(output_->GetCurrentPage());
+  void chooseTerminalProfile(bool setDefault = false) {
+    auto available = profiles(config_);
+    wxArrayString names;
+    for (const auto &p : available)
+      names.Add(W(p.name));
+    wxSingleChoiceDialog dialog(this,
+                                setDefault ? "Choose default terminal profile"
+                                           : "Open terminal with profile",
+                                "Terminal Profiles", names);
+    auto selected = names.Index(W(config_.defaultTerminalProfile));
+    dialog.SetSelection(selected == wxNOT_FOUND ? 0 : selected);
+    if (dialog.ShowModal() != wxID_OK)
+      return;
+    auto name = S(dialog.GetStringSelection());
+    if (setDefault) {
+      config_.defaultTerminalProfile = name;
+      saveCore();
+    } else
+      newTerminal(name);
   }
-  void closeTerminal(TerminalPane* t) {
-    if (!t) return;
+  void showWorkspaceTab(wxWindow *p) {
+    const auto i = workspace_->FindTab(p);
+    if (i == wxNOT_FOUND)
+      return;
+    workspace_->SetSelection(i);
+    showPane("workspace", true);
+    theme(p);
+  }
+  void selectWorkspaceTab() {
+    auto list = host_.workspaceFactories();
+    if (list.empty()) {
+      warn("No loaded plugin Workspace views");
+      return;
+    }
+    wxArrayString names;
+    for (auto &x : list)
+      names.Add(W(x.second));
+    wxSingleChoiceDialog d(this, "Select a plugin Workspace tab", "Workspace",
+                           names);
+    if (d.ShowModal() != wxID_OK)
+      return;
+    if (d.GetSelection() == wxNOT_FOUND)
+      return;
+    auto id = host_.open(list.at(d.GetSelection()).first);
+    refresh();
+    if (id && pages_.count(id))
+      showWorkspaceTab(pages_.at(id));
+  }
+
+  TerminalPane *selectedTerminal() {
+    return dynamic_cast<TerminalPane *>(output_->GetCurrentPage());
+  }
+  void closeTerminal(TerminalPane *t) {
+    if (!t)
+      return;
     t->session.requestClose();
     retiredTerminals_.push_back(t->transport);
     terminals_.erase(std::remove(terminals_.begin(), terminals_.end(), t),
                      terminals_.end());
     auto i = output_->FindTab(t);
-    if (i != wxNOT_FOUND) output_->DeletePage(i);
+    if (i != wxNOT_FOUND)
+      output_->DeletePage(i);
   }
   void closeTerminals() {
-    while (!terminals_.empty()) closeTerminal(terminals_.back());
+    while (!terminals_.empty())
+      closeTerminal(terminals_.back());
   }
-  void editorOptions(wxStyledTextCtrl* e) {
+  void editorOptions(wxStyledTextCtrl *e) {
     e->SetTabWidth(config_.tabWidth);
     e->SetUseTabs(config_.useTabs);
     e->SetMarginWidth(0, config_.lineNumbers ? 45 : 0);
@@ -242,11 +443,13 @@ class Frame : public wxFrame, public wxEventFilter {
         wxFont(wxFontInfo(config_.fontSize).Family(wxFONTFAMILY_TELETYPE));
     if (config_.font != "monospace" && !config_.font.empty())
       font.SetFaceName(W(config_.font));
-    e->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
+    if (!dynamic_cast<SyntaxEditor *>(e))
+      e->StyleSetFont(wxSTC_STYLE_DEFAULT, font);
   }
-  wxColour syntaxColor(const std::string& role) const {
+  wxColour syntaxColor(const std::string &role) const {
     auto i = config_.syntaxColors.find(role);
-    if (i == config_.syntaxColors.end()) return color("syntax." + role);
+    if (i == config_.syntaxColors.end())
+      return color("syntax." + role);
     auto c = dodev::theme::readable(
         dodev::theme::parse(i->second, {0, 0, 0}),
         dodev::theme::parse(host_.roles().at("editor.background"), {0, 0, 0}));
@@ -254,30 +457,31 @@ class Frame : public wxFrame, public wxEventFilter {
   }
 
   Tabs *workspace_ = nullptr, *editor_ = nullptr, *output_ = nullptr;
-  wxPanel* searchPage_ = nullptr;
+  wxPanel *searchPage_ = nullptr;
   wxTextCtrl *searchText_ = nullptr, *searchInclude_ = nullptr,
              *searchExclude_ = nullptr;
   wxCheckBox *searchCase_ = nullptr, *searchWord_ = nullptr,
              *searchRegex_ = nullptr;
-  wxListCtrl* searchList_ = nullptr;
-  wxStaticText* searchStatus_ = nullptr;
+  wxListCtrl *searchList_ = nullptr;
+  wxStaticText *searchStatus_ = nullptr;
   std::vector<SearchHit> searchHits_;
   std::vector<std::pair<std::string, std::function<void()>>> paletteCommands_;
-  wxTreeCtrl* files_ = nullptr;
+  wxTreeCtrl *files_ = nullptr;
   wxAuiManager docking_;
   bool dockReady_ = false;
-  std::map<void*, fs::path> fileNodes_;
-  std::set<void*> populated_;
-  void populateFiles(const wxTreeItemId& item) {
+  std::map<void *, fs::path> fileNodes_;
+  std::set<void *> populated_;
+  void populateFiles(const wxTreeItemId &item) {
     if (!item.IsOk() || !fileNodes_.count(item.GetID()) ||
         populated_.count(item.GetID()))
       return;
     populated_.insert(item.GetID());
-    for (const auto& entry :
+    for (const auto &entry :
          workspaceEntries(root_, fileNodes_.at(item.GetID()))) {
       auto child = files_->AppendItem(item, P(entry.path.filename()));
       fileNodes_[child.GetID()] = entry.path;
-      if (entry.directory) files_->SetItemHasChildren(child, true);
+      if (entry.directory)
+        files_->SetItemHasChildren(child, true);
     }
   }
   void resetFiles() {
@@ -294,14 +498,17 @@ class Frame : public wxFrame, public wxEventFilter {
     populateFiles(item);
     files_->Expand(item);
   }
-  void showPane(const char* name, bool show) {
-    auto& pane = docking_.GetPane(name);
-    pane.Show(show);
-    docking_.Update();
+  void showPane(const char *name, bool show) {
+    auto &pane = docking_.GetPane(name);
+    if (pane.IsShown() != show) {
+      pane.Show(show);
+      docking_.Update();
+    }
     if (show)
-      queueTheme(pane.frame ? static_cast<wxWindow*>(pane.frame) : pane.window);
+      queueTheme(pane.frame ? static_cast<wxWindow *>(pane.frame)
+                            : pane.window);
   }
-  void togglePane(const char* name) {
+  void togglePane(const char *name) {
     showPane(name, !docking_.GetPane(name).IsShown());
   }
   void resetLayout() {
@@ -311,20 +518,20 @@ class Frame : public wxFrame, public wxEventFilter {
     theme(this);
   }
 
-  std::map<wxStyledTextCtrl*, fs::path> docs_;
-  std::map<Dodev2View, wxPanel*> pages_;
+  std::map<wxStyledTextCtrl *, fs::path> docs_;
+  std::map<Dodev2View, wxPanel *> pages_;
   std::map<Dodev2View, View> rendered_;
-  std::map<wxPanel*, Dodev2View> reverse_;
+  std::map<wxPanel *, Dodev2View> reverse_;
   fs::path root_;
   bool refreshing_ = false;
-  wxColour color(const std::string& role) const {
+  wxColour color(const std::string &role) const {
     return wxColour(W(host_.roles().at(role)));
   }
-  void theme(wxWindow* w) {
+  void theme(wxWindow *w) {
     struct Guard {
-      bool& flag;
+      bool &flag;
       bool previous;
-      explicit Guard(bool& f) : flag(f), previous(f) { flag = true; }
+      explicit Guard(bool &f) : flag(f), previous(f) { flag = true; }
       ~Guard() { flag = previous; }
     } guard(applyingTheme_);
     if (w == this && nativeThemeName_ != host_.themeName()) {
@@ -332,93 +539,111 @@ class Frame : public wxFrame, public wxEventFilter {
       nativeThemeName_ = host_.themeName();
     }
     std::string role = "panel";
-    if (dynamic_cast<wxTopLevelWindow*>(w)) role = "window";
-    if (auto* n = dynamic_cast<Tabs*>(w)) {
+    if (dynamic_cast<wxTopLevelWindow *>(w))
+      role = "window";
+    if (auto *n = dynamic_cast<Tabs *>(w)) {
       n->applyPalette(host_.themeName(), color("tab.inactive.background"),
                       color("tab.active.background"), color("panel.foreground"),
                       color("button.background"), color("accent"));
-    } else if (dynamic_cast<wxAuiTabCtrl*>(w))
+    } else if (dynamic_cast<wxAuiTabCtrl *>(w))
       role = "tab.inactive";
-    else if (dynamic_cast<wxTextCtrl*>(w))
+    else if (dynamic_cast<wxTextCtrl *>(w))
       role = "input";
-    else if (dynamic_cast<wxButton*>(w))
+    else if (dynamic_cast<wxButton *>(w))
       role = "button";
-    else if (dynamic_cast<wxListCtrl*>(w) || dynamic_cast<wxTreeCtrl*>(w))
+    else if (dynamic_cast<wxListCtrl *>(w) || dynamic_cast<wxTreeCtrl *>(w))
       role = "table";
-    else if (dynamic_cast<wxChoice*>(w) || dynamic_cast<wxSpinCtrl*>(w) ||
-             dynamic_cast<wxListBox*>(w) || dynamic_cast<wxCheckListBox*>(w) ||
-             dynamic_cast<wxComboBox*>(w))
+    else if (dynamic_cast<wxChoice *>(w) || dynamic_cast<wxSpinCtrl *>(w) ||
+             dynamic_cast<wxListBox *>(w) ||
+             dynamic_cast<wxCheckListBox *>(w) || dynamic_cast<wxComboBox *>(w))
       role = "input";
-    else if (dynamic_cast<WxTerminal*>(w) || dynamic_cast<TerminalPane*>(w))
+    else if (dynamic_cast<WxTerminal *>(w) || dynamic_cast<TerminalPane *>(w))
       role = "terminal";
-    else if (dynamic_cast<StaticHtml*>(w))
+    else if (dynamic_cast<StaticHtml *>(w))
       role = "editor";
-    else if (dynamic_cast<wxStyledTextCtrl*>(w))
+    else if (dynamic_cast<wxStyledTextCtrl *>(w))
       role = "editor";
     // Preserve the custom paint path of terminal/STC; native panels still need
     // an explicit background.
-    if (!dynamic_cast<Tabs*>(w)) {
+    if (!dynamic_cast<Tabs *>(w) && !dynamic_cast<SyntaxEditor *>(w)) {
       w->SetBackgroundColour(color(role + ".background"));
       w->SetForegroundColour(color(role + ".foreground"));
     }
-    if (w != this && dynamic_cast<wxTopLevelWindow*>(w)) {
-      auto* mgr = wxAuiManager::GetManager(w);
+    if (w != this && dynamic_cast<wxTopLevelWindow *>(w)) {
+      auto *mgr = wxAuiManager::GetManager(w);
       if (mgr && mgr->GetManagedWindow() == w)
         applyDockArt(*mgr, color("panel.background"), color("panel.background"),
                      color("button.background"), color("panel.foreground"));
     }
-    if (auto* l = dynamic_cast<wxListCtrl*>(w))
+    if (auto *l = dynamic_cast<wxListCtrl *>(w))
       l->SetTextColour(color("table.foreground"));
-    if (auto* html = dynamic_cast<StaticHtml*>(w))
+    if (auto *html = dynamic_cast<StaticHtml *>(w))
       html->palette(color("editor.background"), color("editor.foreground"));
-    if (auto* t = dynamic_cast<TerminalPane*>(w)) {
+    if (auto *t = dynamic_cast<TerminalPane *>(w)) {
       t->screen.setScrollbackLimit(config_.scrollback);
       t->widget->setTheme(
           color("terminal.background"), color("terminal.foreground"),
           color("selection.background"), config_.fontSize, W(config_.font));
     }
-    if (auto* e = dynamic_cast<wxStyledTextCtrl*>(w)) {
-      editorOptions(e);
-      e->StyleSetBackground(wxSTC_STYLE_DEFAULT, color("editor.background"));
-      e->StyleSetForeground(wxSTC_STYLE_DEFAULT, color("editor.foreground"));
-      e->StyleClearAll();
-      e->StyleSetForeground(wxSTC_C_COMMENT, syntaxColor("comment"));
-      e->StyleSetForeground(wxSTC_C_COMMENTLINE, syntaxColor("comment"));
-      e->StyleSetForeground(wxSTC_C_WORD, syntaxColor("keyword"));
-      e->StyleSetForeground(wxSTC_C_STRING, syntaxColor("string"));
-      e->StyleSetForeground(wxSTC_STYLE_LINENUMBER, color("editor.lineNumber"));
-      e->StyleSetBackground(wxSTC_STYLE_LINENUMBER, color("panel.background"));
-      e->SetCaretForeground(color("editor.caret"));
-      e->SetSelBackground(true, color("selection.background"));
-      e->SetSelForeground(true, color("selection.foreground"));
-      e->SetFoldMarginColour(true, color("panel.background"));
-      e->SetFoldMarginHiColour(true, color("panel.background"));
-      e->Colourise(0, -1);
+    if (auto *e = dynamic_cast<wxStyledTextCtrl *>(w)) {
+      if (!dynamic_cast<SyntaxEditor *>(e) || e->GetParent() == editor_)
+        editorOptions(e);
+      if (auto *syn = dynamic_cast<SyntaxEditor *>(e)) {
+        if (e->GetParent() == editor_) {
+          auto font = wxFont(
+              wxFontInfo(config_.fontSize).Family(wxFONTFAMILY_TELETYPE));
+          if (config_.font != "monospace" && !config_.font.empty())
+            font.SetFaceName(W(config_.font));
+          syn->applySyntax(host_.roles(), config_.theme, config_.syntaxRules,
+                           font, config_.syntax);
+        }
+      } else {
+        e->StyleSetBackground(wxSTC_STYLE_DEFAULT, color("editor.background"));
+        e->StyleSetForeground(wxSTC_STYLE_DEFAULT, color("editor.foreground"));
+        e->StyleClearAll();
+      }
+      if (!dynamic_cast<SyntaxEditor *>(e) || e->GetParent() == editor_) {
+        e->StyleSetForeground(wxSTC_STYLE_LINENUMBER,
+                              color("editor.lineNumber"));
+        e->StyleSetBackground(wxSTC_STYLE_LINENUMBER,
+                              color("panel.background"));
+        e->SetCaretForeground(color("editor.caret"));
+        e->SetSelBackground(true, color("selection.background"));
+        e->SetSelForeground(true, color("selection.foreground"));
+        e->SetFoldMarginColour(true, color("panel.background"));
+        e->SetFoldMarginHiColour(true, color("panel.background"));
+        if (!dynamic_cast<SyntaxEditor *>(e))
+          e->Colourise(0, -1);
+      }
     }
-    for (auto* child : w->GetChildren()) theme(child);
+    for (auto *child : w->GetChildren())
+      theme(child);
     w->Refresh(false);
     if (w == this && dockReady_) {
       applyDockArt(docking_, color("window.background"),
                    color("panel.background"), color("button.background"),
                    color("panel.foreground"));
       // The floating frame's manager is a clone, not the main manager.
-      for (auto* top : wxTopLevelWindows) {
-        if (top == this) continue;
+      for (auto *top : wxTopLevelWindows) {
+        if (top == this)
+          continue;
         bool child = false;
-        for (auto* parent = top->GetParent(); parent;
+        for (auto *parent = top->GetParent(); parent;
              parent = parent->GetParent())
           if (parent == this) {
             child = true;
             break;
           }
-        if (!child) theme(top);
+        if (!child)
+          theme(top);
       }
       // Some AUI floating frames are not returned as ordinary children.
-      for (const auto* name : {"workspace", "output"}) {
-        auto& pane = docking_.GetPane(name);
-        if (pane.frame && pane.frame != this) theme(pane.frame);
+      for (const auto *name : {"workspace", "output"}) {
+        auto &pane = docking_.GetPane(name);
+        if (pane.frame && pane.frame != this)
+          theme(pane.frame);
       }
-      if (auto* menu = GetMenuBar()) {
+      if (auto *menu = GetMenuBar()) {
         menu->SetBackgroundColour(color("panel.background"));
         menu->SetForegroundColour(color("panel.foreground"));
         menu->Refresh(false);
@@ -428,19 +653,19 @@ class Frame : public wxFrame, public wxEventFilter {
       Refresh(false);
     }
   }
-  int FilterEvent(wxEvent& event) override {
+  int FilterEvent(wxEvent &event) override {
     // AUI creates internal tab controls and floating frames lazily. Apply
     // after construction (not from wxEVT_CREATE itself) and after OS theme
     // changes.
     if (!closing_ && !applyingTheme_) {
       const auto type = event.GetEventType();
       if (type == wxEVT_CREATE || type == wxEVT_SHOW) {
-        auto* w = dynamic_cast<wxWindow*>(event.GetEventObject());
+        auto *w = dynamic_cast<wxWindow *>(event.GetEventObject());
         if (type == wxEVT_CREATE && w)
           queueTheme(w);
-        else if (w && static_cast<wxShowEvent&>(event).IsShown() &&
-                 (dynamic_cast<wxTopLevelWindow*>(w) ||
-                  dynamic_cast<wxAuiTabCtrl*>(w)))
+        else if (w && static_cast<wxShowEvent &>(event).IsShown() &&
+                 (dynamic_cast<wxTopLevelWindow *>(w) ||
+                  dynamic_cast<wxAuiTabCtrl *>(w)))
           queueTheme(w);
       } else if (type == wxEVT_SYS_COLOUR_CHANGED) {
         nativeThemeName_.clear();
@@ -451,7 +676,8 @@ class Frame : public wxFrame, public wxEventFilter {
   }
   void chooseTheme() {
     wxArrayString names;
-    for (auto& p : palettes) names.Add(W(p.name));
+    for (auto &p : palettes)
+      names.Add(W(p.name));
     wxSingleChoiceDialog d(this, "Choose theme", "Themes", names);
     if (d.ShowModal() == wxID_OK &&
         host_.selectTheme(S(d.GetStringSelection()))) {
@@ -460,27 +686,26 @@ class Frame : public wxFrame, public wxEventFilter {
       theme(this);
     }
   }
-  void warn(const std::string& s) {
+  void warn(const std::string &s) {
     wxMessageBox(W(s), "DoDevEditor V2", wxOK | wxICON_ERROR, this);
   }
-  template <class F>
-  void action(F f) {
+  template <class F> void action(F f) {
     try {
       f();
-    } catch (const std::exception& e) {
+    } catch (const std::exception &e) {
       warn(e.what());
     }
   }
-  wxStyledTextCtrl* active() {
-    auto* e = dynamic_cast<wxStyledTextCtrl*>(editor_->GetCurrentPage());
+  wxStyledTextCtrl *active() {
+    auto *e = dynamic_cast<wxStyledTextCtrl *>(editor_->GetCurrentPage());
     return e && docs_.count(e) ? e : nullptr;
   }
   void updateDocument() {
-    auto* e = active();
+    auto *e = active();
     host_.document(e ? pathToUtf8(docs_[e]) : std::string(),
                    e ? S(e->GetText()) : std::string(), e != nullptr);
   }
-  void applyDocument(wxStyledTextCtrl* e) {
+  void applyDocument(wxStyledTextCtrl *e) {
     if (e && host_.documentDirty()) {
       auto pos = e->GetCurrentPos();
       e->BeginUndoAction();
@@ -494,17 +719,22 @@ class Frame : public wxFrame, public wxEventFilter {
   void openFile(fs::path p = {}) {
     if (p.empty()) {
       wxFileDialog d(this, "Open file");
-      if (d.ShowModal() != wxID_OK) return;
+      if (d.ShowModal() != wxID_OK)
+        return;
       p = F(d.GetPath());
     }
     p = fs::absolute(p).lexically_normal();
-    for (auto& x : docs_)
+    for (auto &x : docs_)
       if (x.second == p) {
         editor_->SetSelection(editor_->FindTab(x.first));
+        rememberRecent(p, false);
         return;
       }
-    if (!fs::is_regular_file(p)) return;
-    auto* e = new wxStyledTextCtrl(editor_, wxID_ANY);
+    if (!fs::is_regular_file(p)) {
+      warn("File is unavailable: " + pathToUtf8(p));
+      return;
+    }
+    auto *e = new SyntaxEditor(editor_, wxID_ANY);
     if (!e->LoadFile(P(p))) {
       e->Destroy();
       throw std::runtime_error("Cannot open file");
@@ -515,15 +745,16 @@ class Frame : public wxFrame, public wxEventFilter {
     editor_->AddPage(e, P(p.filename()), true);
     updateDocument();
     host_.emit("document.opened", pathToUtf8(p));
+    rememberRecent(p, false);
     refresh();
   }
-  void bindEditorMenu(wxStyledTextCtrl* e) {
-    e->Bind(wxEVT_CONTEXT_MENU, [this, e](wxContextMenuEvent&) {
+  void bindEditorMenu(wxStyledTextCtrl *e) {
+    e->Bind(wxEVT_CONTEXT_MENU, [this, e](wxContextMenuEvent &) {
       wxMenu m;
-      auto add = [&](const wxString& title, std::function<void()> cb) {
+      auto add = [&](const wxString &title, std::function<void()> cb) {
         auto id = wxWindow::NewControlId();
         m.Append(id, title);
-        m.Bind(wxEVT_MENU, [this, cb](wxCommandEvent&) { action(cb); }, id);
+        m.Bind(wxEVT_MENU, [this, cb](wxCommandEvent &) { action(cb); }, id);
       };
       add("Undo", [e] { e->Undo(); });
       add("Redo", [e] { e->Redo(); });
@@ -535,14 +766,14 @@ class Frame : public wxFrame, public wxEventFilter {
       m.AppendSeparator();
       add("Find...", [this] { findDocument(); });
       add("Go to Line...", [this] { goLine(); });
-      for (auto& x : host_.menus())
+      for (auto &x : host_.menus())
         if (x.location == "Editor.Context")
           add(W(host_.commands().at(x.command).title),
               [this, cmd = x.command] { run(cmd); });
       e->PopupMenu(&m);
     });
   }
-  void setup(wxStyledTextCtrl* e, const fs::path& p) {
+  void setup(wxStyledTextCtrl *e, const fs::path &p) {
     e->SetCodePage(wxSTC_CP_UTF8);
     e->SetMarginType(0, wxSTC_MARGIN_NUMBER);
     e->SetMarginMask(0, 0);
@@ -553,33 +784,28 @@ class Frame : public wxFrame, public wxEventFilter {
     e->SetUseTabs(false);
     e->StyleSetFont(wxSTC_STYLE_DEFAULT,
                     wxFont(wxFontInfo(11).Family(wxFONTFAMILY_TELETYPE)));
-    auto ext = p.extension().string();
-    if (ext == ".cpp" || ext == ".c" || ext == ".hpp" || ext == ".h" ||
-        ext == ".cc") {
-      e->SetLexer(config_.syntax ? wxSTC_LEX_CPP : wxSTC_LEX_NULL);
-      e->SetKeyWords(0,
-                     "int char bool void class struct namespace public private "
-                     "protected if else for while return const auto using "
-                     "include template typename switch case break continue "
-                     "virtual override new delete nullptr true false");
-    }
+    if (auto *syn = dynamic_cast<SyntaxEditor *>(e))
+      syn->setLanguage(dodev::syntax::detect(p));
     theme(e);
   }
   void newFile() {
-    auto* e = new wxStyledTextCtrl(editor_, wxID_ANY);
+    auto *e = new SyntaxEditor(editor_, wxID_ANY);
     setup(e, {});
     docs_[e] = fs::path{};
     bindEditorMenu(e);
     editor_->AddPage(e, "Untitled", true);
     updateDocument();
   }
-  bool save(wxStyledTextCtrl* e) {
-    if (!e) return true;
+  bool save(wxStyledTextCtrl *e) {
+    if (!e)
+      return true;
     auto p = docs_[e];
-    if (p.empty()) {
+    const bool firstSave = p.empty();
+    if (firstSave) {
       wxFileDialog d(this, "Save file", wxEmptyString, wxEmptyString,
                      "All files|*", wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
-      if (d.ShowModal() != wxID_OK) return false;
+      if (d.ShowModal() != wxID_OK)
+        return false;
       p = F(d.GetPath());
     }
     host_.document(pathToUtf8(p), S(e->GetText()), true);
@@ -590,30 +816,43 @@ class Frame : public wxFrame, public wxEventFilter {
       return false;
     }
     docs_[e] = p;
+    if (auto *syn = dynamic_cast<SyntaxEditor *>(e))
+      syn->setLanguage(dodev::syntax::detect(p));
+    theme(e);
     e->SetSavePoint();
     editor_->SetPageText(editor_->FindTab(e), P(p.filename()));
     updateDocument();
     host_.emit("document.saved", pathToUtf8(p));
+    if (firstSave)
+      rememberRecent(p, false);
     return true;
   }
-  bool confirm(wxStyledTextCtrl* e) {
-    if (!e->GetModify()) return true;
+  bool confirm(wxStyledTextCtrl *e) {
+    if (!e->GetModify())
+      return true;
     auto r = wxMessageBox("Save modified document?", P(docs_[e]),
                           wxYES_NO | wxCANCEL | wxICON_QUESTION, this);
     return r == wxNO || (r == wxYES && save(e));
   }
   bool confirmAll() {
-    for (auto& d : docs_)
-      if (!confirm(d.first)) return false;
+    for (auto &d : docs_)
+      if (!confirm(d.first))
+        return false;
     return true;
   }
-  void changeFolder(bool close) {
-    fs::path p;
+  void changeFolder(bool close, fs::path p = {}) {
     bool local = false;
     if (!close) {
-      wxDirDialog d(this, "Open folder");
-      if (d.ShowModal() != wxID_OK) return;
-      p = F(d.GetPath());
+      if (p.empty()) {
+        wxDirDialog d(this, "Open folder");
+        if (d.ShowModal() != wxID_OK)
+          return;
+        p = F(d.GetPath());
+      }
+      if (!fs::is_directory(p)) {
+        warn("Folder is unavailable: " + pathToUtf8(p));
+        return;
+      }
       auto mode = wxMessageBox(
           "Store workspace settings inside the project (.dodev)?\nNo = private "
           "home directory",
@@ -621,38 +860,47 @@ class Frame : public wxFrame, public wxEventFilter {
           wxYES_NO | wxCANCEL |
               (config_.localStorage ? wxYES_DEFAULT : wxNO_DEFAULT),
           this);
-      if (mode == wxCANCEL) return;
+      if (mode == wxCANCEL)
+        return;
       local = mode == wxYES;
     }
-    if (!confirmAll()) return;
-    if (indexJob_) indexJob_->cancelled = true;
+    if (!confirmAll())
+      return;
+    if (indexJob_)
+      indexJob_->cancelled = true;
     clearSearch();
     SlowOperation timing(home_ / "performance.log", "workspace.switch");
     host_.workspace(p, local);
     closeTerminals();
-    for (auto& d : docs_) {
+    for (auto &d : docs_) {
       auto i = editor_->FindTab(d.first);
-      if (i != wxNOT_FOUND) editor_->DeletePage(i);
+      if (i != wxNOT_FOUND)
+        editor_->DeletePage(i);
     }
     docs_.clear();
     root_ = pathFromUtf8(host_.metadata("workspace.path"));
+    if (!root_.empty())
+      rememberRecent(root_, true);
     resetFiles();
     clearSearch();
     refresh();
   }
-  bool pinned(wxWindow* p) const { return p == files_ || p == searchPage_; }
-  bool closePage(Tabs* n, wxWindow* page) {
-    if (!page || n->FindTab(page) == wxNOT_FOUND || pinned(page)) return false;
-    if (auto* e = dynamic_cast<wxStyledTextCtrl*>(page); e && docs_.count(e)) {
-      if (!confirm(e)) return false;
+  bool closePage(Tabs *n, wxWindow *page) {
+    if (n == workspace_ || !page || n->FindTab(page) == wxNOT_FOUND)
+      return false;
+    if (auto *e = dynamic_cast<wxStyledTextCtrl *>(page); e && docs_.count(e)) {
+      if (!confirm(e))
+        return false;
       auto path = pathToUtf8(docs_.at(e));
       docs_.erase(e);
       n->DeletePage(n->FindTab(page));
       host_.emit("document.closed", path);
-    } else if (auto* t = dynamic_cast<TerminalPane*>(page)) {
+    } else if (auto *t = dynamic_cast<TerminalPane *>(page)) {
       closeTerminal(t);
-    } else if (auto* p = dynamic_cast<wxPanel*>(page); p && reverse_.count(p)) {
-      if (!host_.close(reverse_.at(p))) return false;
+    } else if (auto *p = dynamic_cast<wxPanel *>(page);
+               p && reverse_.count(p)) {
+      if (!host_.close(reverse_.at(p)))
+        return false;
       refresh();
     } else
       return false;
@@ -660,51 +908,63 @@ class Frame : public wxFrame, public wxEventFilter {
     return true;
   }
   void closeTab() { closePage(editor_, editor_->GetCurrentPage()); }
-  void closeGroup(Tabs* n, wxWindow* keep) {
+  void closeGroup(Tabs *n, wxWindow *keep) {
+    if (n == workspace_)
+      return;
     // Refresh recreates plugin panels. Track host view IDs, not stale pointers.
     Dodev2View kept = 0;
-    if (auto* p = dynamic_cast<wxPanel*>(keep); p && reverse_.count(p))
+    if (auto *p = dynamic_cast<wxPanel *>(keep); p && reverse_.count(p))
       kept = reverse_.at(p);
-    std::vector<wxWindow*> ordinary;
+    std::vector<wxWindow *> ordinary;
     std::vector<Dodev2View> ids;
     for (size_t i = 0; i < n->GetPageCount(); ++i) {
-      auto* p = n->GetPage(i);
-      if (p == keep || pinned(p)) continue;
-      if (auto* panel = dynamic_cast<wxPanel*>(p);
+      auto *p = n->GetPage(i);
+      if (p == keep)
+        continue;
+      if (auto *panel = dynamic_cast<wxPanel *>(p);
           panel && reverse_.count(panel))
         ids.push_back(reverse_.at(panel));
       else
         ordinary.push_back(p);
     }
-    for (auto* p : ordinary)
-      if (!closePage(n, p)) return;
+    for (auto *p : ordinary)
+      if (!closePage(n, p))
+        return;
     for (auto id : ids)
-      if (id != kept) host_.close(id);
+      if (id != kept)
+        host_.close(id);
     refresh();
   }
-  void bindTabs(Tabs* n) {
-    n->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this, n](wxAuiNotebookEvent& e) {
+  void bindTabs(Tabs *n) {
+    n->Bind(wxEVT_AUINOTEBOOK_PAGE_CLOSE, [this, n](wxAuiNotebookEvent &e) {
       auto i = e.GetSelection();
       e.Veto();
-      if (i < 0 || size_t(i) >= n->GetPageCount()) return;
-      auto* p = n->GetPage(i);
-      if (pinned(p)) return;
-      CallAfter([this, n, p] { action([&] { closePage(n, p); }); });
+      if (n == workspace_ || i < 0 || size_t(i) >= n->GetPageCount())
+        return;
+      auto *p = n->GetPage(i);
+      wxWeakRef<wxWindow> ref(p);
+      CallAfter([this, n, ref] {
+        if (!closing_ && ref.get())
+          action([&] { closePage(n, ref.get()); });
+      });
     });
-    n->Bind(wxEVT_AUINOTEBOOK_TAB_RIGHT_UP, [this, n](wxAuiNotebookEvent& e) {
+    n->Bind(wxEVT_AUINOTEBOOK_TAB_RIGHT_UP, [this, n](wxAuiNotebookEvent &e) {
+      if (n == workspace_)
+        return;
       auto i = e.GetSelection();
-      if (i < 0 || size_t(i) >= n->GetPageCount()) return;
-      auto* p = n->GetPage(i);
+      if (i < 0 || size_t(i) >= n->GetPageCount())
+        return;
+      auto *p = n->GetPage(i);
       wxMenu m;
-      auto add = [&](const wxString& label, std::function<void()> cb) {
+      auto add = [&](const wxString &label, std::function<void()> cb) {
         auto id = wxWindow::NewControlId();
         m.Append(id, label);
-        m.Bind(wxEVT_MENU, [this, cb](wxCommandEvent&) { action(cb); }, id);
+        m.Bind(wxEVT_MENU, [this, cb](wxCommandEvent &) { action(cb); }, id);
       };
-      if (!pinned(p)) add("Close", [=] { closePage(n, p); });
+      add("Close", [=] { closePage(n, p); });
       add("Close Others", [=] { closeGroup(n, p); });
       add("Close All", [=] { closeGroup(n, nullptr); });
-      if (auto* doc = dynamic_cast<wxStyledTextCtrl*>(p);
+      if (auto *doc = dynamic_cast<wxStyledTextCtrl *>(p);
           doc && docs_.count(doc)) {
         add("Save", [=] { save(doc); });
         add("Copy Path", [=] { copyText(pathToUtf8(docs_.at(doc))); });
@@ -712,21 +972,24 @@ class Frame : public wxFrame, public wxEventFilter {
       n->PopupMenu(&m);
     });
   }
-  void copyText(const std::string& text) {
+  void copyText(const std::string &text) {
     if (wxTheClipboard->Open()) {
       wxTheClipboard->SetData(new wxTextDataObject(W(text)));
       wxTheClipboard->Close();
     }
   }
   void clearSearch() {
-    if (searchJob_) searchJob_->cancelled = true;
+    if (searchJob_)
+      searchJob_->cancelled = true;
     searchHits_.clear();
-    if (searchList_) searchList_->DeleteAllItems();
-    if (searchStatus_) searchStatus_->SetLabel("Search the open folder");
+    if (searchList_)
+      searchList_->DeleteAllItems();
+    if (searchStatus_)
+      searchStatus_->SetLabel("Search the open folder");
   }
-  void goTo(const fs::path& p, size_t line, size_t column) {
+  void goTo(const fs::path &p, size_t line, size_t column) {
     openFile(p);
-    if (auto* e = active()) {
+    if (auto *e = active()) {
       auto n = std::min<int>(int(line ? line - 1 : 0), e->GetLineCount() - 1);
       auto start = e->PositionFromLine(n);
       auto end = e->GetLineEndPosition(n);
@@ -754,35 +1017,38 @@ class Frame : public wxFrame, public wxEventFilter {
       auto root = root_;
       searchStatus_->SetLabel("Searching workspace...");
       searchJob_ =
-          background<SearchResult>([root, o](const std::atomic<bool>& cancel) {
+          background<SearchResult>([root, o](const std::atomic<bool> &cancel) {
             return searchWorkspace(root, o, 1000, &cancel);
           });
-    } catch (const std::exception& e) {
+    } catch (const std::exception &e) {
       searchStatus_->SetLabel(W(e.what()));
     }
   }
   void pollSearch() {
-    if (!searchJob_) return;
+    if (!searchJob_)
+      return;
     auto job = searchJob_;
     std::optional<SearchResult> result;
     std::string error;
     {
       std::lock_guard<std::mutex> lock(job->mutex);
-      if (!job->ready) return;
+      if (!job->ready)
+        return;
       result = std::move(job->value);
       error = job->error;
     }
     searchJob_.reset();
-    if (job->cancelled) return;
+    if (job->cancelled)
+      return;
     if (!result) {
       searchStatus_->SetLabel(W(error));
       return;
     }
-    auto& r = *result;
+    auto &r = *result;
     searchHits_ = std::move(r.hits);
     searchList_->Freeze();
     for (size_t i = 0; i < searchHits_.size(); ++i) {
-      auto& h = searchHits_[i];
+      auto &h = searchHits_[i];
       searchList_->InsertItem(i, P(h.path.lexically_relative(root_)));
       searchList_->SetItem(
           i, 1, W(std::to_string(h.line) + ":" + std::to_string(h.column)));
@@ -797,33 +1063,33 @@ class Frame : public wxFrame, public wxEventFilter {
   }
   void createSearch() {
     searchPage_ = new wxPanel(workspace_);
-    auto* s = new wxBoxSizer(wxVERTICAL);
+    auto *s = new wxBoxSizer(wxVERTICAL);
     searchPage_->SetSizer(s);
-    auto field = [&](const char* label) {
+    auto field = [&](const char *label) {
       s->Add(new wxStaticText(searchPage_, wxID_ANY, label), 0, wxALL, 3);
-      auto* c =
+      auto *c =
           new wxTextCtrl(searchPage_, wxID_ANY, wxEmptyString,
                          wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
       s->Add(c, 0, wxEXPAND | wxALL, 3);
-      c->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { doSearch(); });
+      c->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &) { doSearch(); });
       return c;
     };
     searchText_ = field("Search");
-    auto* flags = new wxBoxSizer(wxHORIZONTAL);
+    auto *flags = new wxBoxSizer(wxHORIZONTAL);
     searchCase_ = new wxCheckBox(searchPage_, wxID_ANY, "Aa");
     searchWord_ = new wxCheckBox(searchPage_, wxID_ANY, "Word");
     searchRegex_ = new wxCheckBox(searchPage_, wxID_ANY, "Regex");
-    for (auto* c : {searchCase_, searchWord_, searchRegex_})
+    for (auto *c : {searchCase_, searchWord_, searchRegex_})
       flags->Add(c, 0, wxALL, 3);
     s->Add(flags);
     searchInclude_ = field("Files to include (e.g. *.cpp,*.h)");
     searchExclude_ = field("Files to exclude");
-    auto* b = new wxButton(searchPage_, wxID_ANY, "Search");
+    auto *b = new wxButton(searchPage_, wxID_ANY, "Search");
     s->Add(b, 0, wxEXPAND | wxALL, 3);
-    b->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { doSearch(); });
-    auto* cancel = new wxButton(searchPage_, wxID_ANY, "Cancel Search");
+    b->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { doSearch(); });
+    auto *cancel = new wxButton(searchPage_, wxID_ANY, "Cancel Search");
     s->Add(cancel, 0, wxALL | wxEXPAND, 3);
-    cancel->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+    cancel->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
       clearSearch();
       searchStatus_->SetLabel("Search cancelled");
     });
@@ -836,7 +1102,7 @@ class Frame : public wxFrame, public wxEventFilter {
     searchList_->InsertColumn(1, "Line:Col", wxLIST_FORMAT_LEFT, 70);
     searchList_->InsertColumn(2, "Match", wxLIST_FORMAT_LEFT, 240);
     s->Add(searchList_, 1, wxEXPAND | wxALL, 3);
-    searchList_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& e) {
+    searchList_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent &e) {
       auto i = e.GetIndex();
       if (i >= 0 && size_t(i) < searchHits_.size())
         action([&] {
@@ -847,23 +1113,23 @@ class Frame : public wxFrame, public wxEventFilter {
     workspace_->AddPage(searchPage_, "Search");
   }
   void focusSearch() {
-    showPane("workspace", true);
-    workspace_->SetSelection(workspace_->FindTab(searchPage_));
+    showWorkspaceTab(searchPage_);
     searchText_->SetFocus();
     searchText_->SelectAll();
   }
   static std::string fold(std::string s) {
-    for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    for (auto &c : s)
+      c = char(std::tolower(static_cast<unsigned char>(c)));
     return s;
   }
-  int quickSelect(const wxString& title,
-                  const std::vector<std::string>& labels) {
+  int quickSelect(const wxString &title,
+                  const std::vector<std::string> &labels) {
     wxDialog d(this, wxID_ANY, title, wxDefaultPosition, wxSize(640, 420),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
-    auto* s = new wxBoxSizer(wxVERTICAL);
-    auto* input = new wxTextCtrl(&d, wxID_ANY, wxEmptyString, wxDefaultPosition,
+    auto *s = new wxBoxSizer(wxVERTICAL);
+    auto *input = new wxTextCtrl(&d, wxID_ANY, wxEmptyString, wxDefaultPosition,
                                  wxDefaultSize, wxTE_PROCESS_ENTER);
-    auto* list = new wxListBox(&d, wxID_ANY);
+    auto *list = new wxListBox(&d, wxID_ANY);
     s->Add(input, 0, wxEXPAND | wxALL, 6);
     s->Add(list, 1, wxEXPAND | wxALL, 6);
     std::vector<size_t> visible;
@@ -877,7 +1143,8 @@ class Frame : public wxFrame, public wxEventFilter {
           visible.push_back(i);
           list->Append(W(labels[i]));
         }
-      if (!visible.empty()) list->SetSelection(0);
+      if (!visible.empty())
+        list->SetSelection(0);
     };
     auto accept = [&] {
       auto i = list->GetSelection();
@@ -886,9 +1153,9 @@ class Frame : public wxFrame, public wxEventFilter {
         d.EndModal(wxID_OK);
       }
     };
-    input->Bind(wxEVT_TEXT, [&](wxCommandEvent&) { filter(); });
-    input->Bind(wxEVT_TEXT_ENTER, [&](wxCommandEvent&) { accept(); });
-    input->Bind(wxEVT_KEY_DOWN, [&](wxKeyEvent& e) {
+    input->Bind(wxEVT_TEXT, [&](wxCommandEvent &) { filter(); });
+    input->Bind(wxEVT_TEXT_ENTER, [&](wxCommandEvent &) { accept(); });
+    input->Bind(wxEVT_KEY_DOWN, [&](wxKeyEvent &e) {
       if (e.GetKeyCode() == WXK_DOWN || e.GetKeyCode() == WXK_UP) {
         auto i = list->GetSelection();
         if (!visible.empty())
@@ -898,10 +1165,10 @@ class Frame : public wxFrame, public wxEventFilter {
       } else
         e.Skip();
     });
-    list->Bind(wxEVT_LISTBOX_DCLICK, [&](wxCommandEvent&) { accept(); });
-    auto* buttons = d.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
+    list->Bind(wxEVT_LISTBOX_DCLICK, [&](wxCommandEvent &) { accept(); });
+    auto *buttons = d.CreateStdDialogButtonSizer(wxOK | wxCANCEL);
     s->Add(buttons, 0, wxEXPAND | wxALL, 6);
-    d.Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { accept(); }, wxID_OK);
+    d.Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { accept(); }, wxID_OK);
     d.SetSizer(s);
     filter();
     theme(&d);
@@ -914,66 +1181,76 @@ class Frame : public wxFrame, public wxEventFilter {
       warn("Open a folder first");
       return;
     }
-    if (indexJob_) return;
+    if (indexJob_)
+      return;
     indexRoot_ = root_;
     SetStatusText("Indexing workspace for Quick Open...");
     auto root = root_;
     try {
       indexJob_ =
-          background<FileIndex>([root](const std::atomic<bool>& cancel) {
+          background<FileIndex>([root](const std::atomic<bool> &cancel) {
             return indexWorkspace(root, 20000, &cancel);
           });
-    } catch (const std::exception& e) {
+    } catch (const std::exception &e) {
       SetStatusText("");
       warn(e.what());
     }
   }
   void pollIndex() {
-    if (!indexJob_) return;
+    if (!indexJob_)
+      return;
     auto job = indexJob_;
     std::optional<FileIndex> result;
     std::string error;
     {
       std::lock_guard<std::mutex> lock(job->mutex);
-      if (!job->ready) return;
+      if (!job->ready)
+        return;
       result = std::move(job->value);
       error = job->error;
     }
     indexJob_.reset();
     SetStatusText("");
-    if (job->cancelled) return;
+    if (job->cancelled)
+      return;
     if (!result) {
       warn(error);
       return;
     }
-    if (root_ != indexRoot_) return;
+    if (root_ != indexRoot_)
+      return;
     auto root = indexRoot_;
-    auto& index = *result;
+    auto &index = *result;
     std::vector<std::string> names;
     names.reserve(index.files.size());
-    for (auto& p : index.files)
+    for (auto &p : index.files)
       names.push_back(pathToUtf8(p.lexically_relative(root)));
     int i = quickSelect(
         index.limited ? "Quick Open (index limited)" : "Quick Open", names);
-    if (i >= 0 && root_ == root) action([&] { openFile(index.files.at(i)); });
+    if (i >= 0 && root_ == root)
+      action([&] { openFile(index.files.at(i)); });
   }
   void commandPalette() {
     auto commands = paletteCommands_;
-    for (auto& x : host_.commands()) {
+    for (auto &x : host_.commands()) {
       auto label = x.second.title + " [" + x.first + "]";
       commands.push_back({label, [this, id = x.first] { run(id); }});
     }
     std::vector<std::string> labels;
-    for (auto& c : commands) labels.push_back(c.first);
+    for (auto &c : commands)
+      labels.push_back(c.first);
     int i = quickSelect("Command Palette", labels);
-    if (i >= 0) commands.at(i).second();
+    if (i >= 0)
+      commands.at(i).second();
   }
   void findDocument() {
-    auto* e = active();
-    if (!e) return;
+    auto *e = active();
+    if (!e)
+      return;
     wxTextEntryDialog d(this, "Find text", "Find in document",
                         e->GetSelectedText());
-    if (d.ShowModal() != wxID_OK || d.GetValue().empty()) return;
+    if (d.ShowModal() != wxID_OK || d.GetValue().empty())
+      return;
     auto q = d.GetValue();
     e->SetTargetStart(e->GetSelectionEnd());
     e->SetTargetEnd(e->GetTextLength());
@@ -990,8 +1267,9 @@ class Frame : public wxFrame, public wxEventFilter {
     e->EnsureCaretVisible();
   }
   void goLine() {
-    auto* e = active();
-    if (!e) return;
+    auto *e = active();
+    if (!e)
+      return;
     wxTextEntryDialog d(this, "Line number", "Go to Line");
     long n;
     if (d.ShowModal() == wxID_OK && d.GetValue().ToLong(&n) && n > 0) {
@@ -999,50 +1277,55 @@ class Frame : public wxFrame, public wxEventFilter {
       e->EnsureCaretVisible();
     }
   }
-  Tabs* notebook(int l) {
+  Tabs *notebook(int l) {
     return l == DODEV2_WORKSPACE ? workspace_
            : l == DODEV2_OUTPUT  ? output_
                                  : editor_;
   }
-  void syncInput(Dodev2View id, const std::string& key,
-                 const std::string& value) {
-    if (!host_.setValue(id, key, value)) return;
+  void syncInput(Dodev2View id, const std::string &key,
+                 const std::string &value) {
+    if (!host_.setValue(id, key, value))
+      return;
     auto i = rendered_.find(id);
     if (i != rendered_.end())
-      for (auto& c : i->second.controls)
+      for (auto &c : i->second.controls)
         if (c.id == key) {
           c.value = value;
           break;
         }
   }
   void refresh() {
-    if (refreshing_) return;
+    if (refreshing_)
+      return;
     SlowOperation timing(home_ / "performance.log", "ui.refresh");
     refreshing_ = true;
     struct Reset {
-      bool& flag;
+      bool &flag;
       ~Reset() { flag = false; }
     } reset{refreshing_};
-    auto* selected = editor_->GetCurrentPage();
-    auto* wsSelected = dynamic_cast<wxPanel*>(workspace_->GetCurrentPage());
+    auto *selected = editor_->GetCurrentPage();
+    auto *wsSelected = dynamic_cast<wxPanel *>(workspace_->GetCurrentPage());
     auto wsId = wsSelected && reverse_.count(wsSelected)
                     ? reverse_.at(wsSelected)
                     : Dodev2View(0);
-    auto* outSelected = dynamic_cast<wxPanel*>(output_->GetCurrentPage());
+    auto *outSelected = dynamic_cast<wxPanel *>(output_->GetCurrentPage());
     auto outId = outSelected && reverse_.count(outSelected)
                      ? reverse_.at(outSelected)
                      : Dodev2View(0);
     Dodev2View prev = 0;
-    if (auto* p = dynamic_cast<wxPanel*>(selected)) {
+    if (auto *p = dynamic_cast<wxPanel *>(selected)) {
       auto i = reverse_.find(p);
-      if (i != reverse_.end()) prev = i->second;
+      if (i != reverse_.end())
+        prev = i->second;
     }
     std::set<Dodev2View> previous;
-    for (auto& p : pages_) previous.insert(p.first);
-    for (auto* n : {workspace_, editor_, output_})
+    for (auto &p : pages_)
+      previous.insert(p.first);
+    for (auto *n : {workspace_, editor_, output_})
       for (int i = int(n->GetPageCount()) - 1; i >= 0; --i) {
-        auto* p = dynamic_cast<wxPanel*>(n->GetPage(i));
-        if (!p || !reverse_.count(p)) continue;
+        auto *p = dynamic_cast<wxPanel *>(n->GetPage(i));
+        if (!p || !reverse_.count(p))
+          continue;
         auto id = reverse_.at(p);
         auto next = host_.views().find(id);
         if (next != host_.views().end() && rendered_.count(id) &&
@@ -1054,28 +1337,36 @@ class Frame : public wxFrame, public wxEventFilter {
         n->DeletePage(i);
       }
     Dodev2View newest = 0, newOutput = 0;
-    for (auto& entry : host_.views()) {
-      if (pages_.count(entry.first)) continue;
-      const auto& v = entry.second;
-      if (v.location == DODEV2_SETTINGS) continue;
-      auto* n = notebook(v.location);
-      auto* p = new wxPanel(n);
-      auto* s = new wxBoxSizer(wxVERTICAL);
+    for (auto &entry : host_.views()) {
+      if (pages_.count(entry.first))
+        continue;
+      const auto &v = entry.second;
+      if (v.location == DODEV2_SETTINGS)
+        continue;
+      auto *n = notebook(v.location);
+      wxPanel *p =
+          v.controls.size() > 12
+              ? static_cast<wxPanel *>(new wxScrolledWindow(
+                    n, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL))
+              : new wxPanel(n);
+      if (auto *scroll = dynamic_cast<wxScrolledWindow *>(p))
+        scroll->SetScrollRate(0, 12);
+      auto *s = new wxBoxSizer(wxVERTICAL);
       p->SetSizer(s);
-      for (auto& c : v.controls) {
+      for (auto &c : v.controls) {
         if (c.type == DODEV2_LABEL)
           s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
         else if (c.type == DODEV2_BUTTON) {
-          auto* b = new wxButton(p, wxID_ANY, W(c.label));
+          auto *b = new wxButton(p, wxID_ANY, W(c.label));
           s->Add(b, 0, wxALL | wxEXPAND, 5);
-          b->Bind(wxEVT_BUTTON, [this, cmd = c.command,
-                                 id = v.id](wxCommandEvent&) { run(cmd, id); });
+          b->Bind(wxEVT_BUTTON, [this, cmd = c.command, id = v.id](
+                                    wxCommandEvent &) { run(cmd, id); });
         } else if (c.type == DODEV2_TEXT_FIELD ||
                    c.type == DODEV2_TEXT_VIEWER || c.type == DODEV2_TEXT_AREA ||
                    c.type == DODEV2_PASSWORD) {
           if (!c.label.empty())
             s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
-          auto* t = new wxTextCtrl(
+          auto *t = new wxTextCtrl(
               p, wxID_ANY, W(c.value), wxDefaultPosition, wxDefaultSize,
               c.type == DODEV2_TEXT_VIEWER ? wxTE_MULTILINE | wxTE_READONLY
               : c.type == DODEV2_TEXT_AREA ? wxTE_MULTILINE
@@ -1087,11 +1378,11 @@ class Frame : public wxFrame, public wxEventFilter {
                  wxALL | wxEXPAND, 5);
           if (c.type != DODEV2_TEXT_VIEWER)
             t->Bind(wxEVT_TEXT,
-                    [this, t, id = v.id, key = c.id](wxCommandEvent&) {
+                    [this, t, id = v.id, key = c.id](wxCommandEvent &) {
                       syncInput(id, key, S(t->GetValue()));
                     });
         } else if (c.type == DODEV2_HTML) {
-          auto* html = new StaticHtml(p);
+          auto *html = new StaticHtml(p);
           html->content(W(c.value));
           s->Add(html, 1, wxALL | wxEXPAND, 5);
         } else if (c.type == DODEV2_IMAGE) {
@@ -1114,8 +1405,8 @@ class Frame : public wxFrame, public wxEventFilter {
           wxMemoryInputStream stream(bytes.data(), bytes.size());
           wxImage image(stream, wxBITMAP_TYPE_ANY);
           if (image.IsOk()) {
-            auto* scroll = new wxScrolledWindow(p);
-            auto* imageSizer = new wxBoxSizer(wxVERTICAL);
+            auto *scroll = new wxScrolledWindow(p);
+            auto *imageSizer = new wxBoxSizer(wxVERTICAL);
             imageSizer->Add(
                 new wxStaticBitmap(scroll, wxID_ANY, wxBitmap(image)), 0, wxALL,
                 5);
@@ -1128,19 +1419,27 @@ class Frame : public wxFrame, public wxEventFilter {
                    wxALL, 5);
         } else if (c.type == DODEV2_TABLE) {
           auto data = dodev::sdk::decodeTable(c.value);
-          auto* table =
+          auto *table =
               new wxListCtrl(p, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                              wxLC_REPORT | wxLC_SINGLE_SEL);
           for (size_t j = 0; j < data.columns.size(); ++j)
             table->InsertColumn(j, W(data.columns[j]));
           std::vector<std::string> ids;
           for (size_t j = 0; j < data.rows.size(); ++j) {
-            auto& row = data.rows[j];
+            auto &row = data.rows[j];
             ids.push_back(row.id);
             if (!row.cells.empty()) {
               table->InsertItem(j, W(row.cells[0]));
               for (size_t k = 1; k < row.cells.size(); ++k)
                 table->SetItem(j, k, W(row.cells[k]));
+            }
+            if (!row.foreground.empty() || !row.background.empty()) {
+              auto bg = row.background.empty() ? color("table.background")
+                                               : wxColour(W(row.background));
+              auto fg = row.foreground.empty() ? color("table.foreground")
+                                               : wxColour(W(row.foreground));
+              table->SetItemBackgroundColour(j, bg);
+              table->SetItemTextColour(j, readableWx(fg, bg));
             }
             if (row.id == c.selection)
               table->SetItemState(j, wxLIST_STATE_SELECTED,
@@ -1150,48 +1449,71 @@ class Frame : public wxFrame, public wxEventFilter {
             table->SetColumnWidth(j, wxLIST_AUTOSIZE_USEHEADER);
           s->Add(table, 1, wxALL | wxEXPAND, 5);
           table->Bind(wxEVT_LIST_ITEM_SELECTED, [this, ids, id = v.id,
-                                                 key = c.id](wxListEvent& e) {
+                                                 key = c.id](wxListEvent &e) {
             auto index = e.GetIndex();
-            if (index < 0 || size_t(index) >= ids.size()) return;
+            if (index < 0 || size_t(index) >= ids.size())
+              return;
             auto row = ids[index];
             CallAfter([this, id, key, row] {
               action([&] {
                 if (host_.views().count(id) &&
                     std::any_of(host_.views().at(id).controls.begin(),
                                 host_.views().at(id).controls.end(),
-                                [&](const auto& c) {
+                                [&](const auto &c) {
                                   return c.id == key && c.selection != row;
                                 }) &&
                     host_.selectRow(id, key, row)) {
-                  showPane("output", true);
                   refresh();
-                  for (auto& view : host_.views())
+                  for (auto &view : host_.views())
                     if (host_.views().count(id) &&
                         view.second.location == DODEV2_OUTPUT &&
                         view.second.owner == host_.views().at(id).owner &&
-                        pages_.count(view.first))
+                        pages_.count(view.first)) {
+                      showPane("output", true);
                       output_->SetSelection(
                           output_->FindTab(pages_.at(view.first)));
+                    }
                 }
               });
             });
           });
+        } else if (c.type == DODEV2_CHOICE) {
+          s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
+          auto *choice = new wxChoice(p, wxID_ANY);
+          std::istringstream opts(c.command);
+          std::string item;
+          while (std::getline(opts, item))
+            choice->Append(W(item));
+          choice->SetStringSelection(W(c.value));
+          s->Add(choice, 0, wxALL | wxEXPAND, 5);
+          choice->Bind(wxEVT_CHOICE,
+                       [this, choice, id = v.id, k = c.id](wxCommandEvent &) {
+                         syncInput(id, k, S(choice->GetStringSelection()));
+                       });
         } else if (c.type == DODEV2_CHECKBOX) {
-          auto* b = new wxCheckBox(p, wxID_ANY, W(c.label));
+          auto *b = new wxCheckBox(p, wxID_ANY, W(c.label));
           b->SetValue(c.value == "true");
           s->Add(b, 0, wxALL, 5);
           b->Bind(wxEVT_CHECKBOX,
-                  [this, b, id = v.id, k = c.id](wxCommandEvent&) {
+                  [this, b, id = v.id, k = c.id](wxCommandEvent &) {
                     syncInput(id, k, b->GetValue() ? "true" : "false");
                   });
         } else if (c.type == DODEV2_COLOR) {
-          auto* b = new wxColourPickerCtrl(p, wxID_ANY, wxColour(W(c.value)));
+          if (!c.label.empty())
+            s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
+          auto *b = new wxColourPickerCtrl(
+              p, wxID_ANY, wxColour(W(c.value)), wxDefaultPosition,
+              wxDefaultSize, wxCLRP_DEFAULT_STYLE | wxCLRP_USE_TEXTCTRL);
           s->Add(b, 0, wxALL, 5);
           b->Bind(wxEVT_COLOURPICKER_CHANGED, [this, id = v.id, k = c.id](
-                                                  wxColourPickerEvent& e) {
+                                                  wxColourPickerEvent &e) {
             syncInput(id, k, S(e.GetColour().GetAsString(wxC2S_HTML_SYNTAX)));
           });
         }
+      }
+      if (auto *scroll = dynamic_cast<wxScrolledWindow *>(p)) {
+        scroll->Layout();
+        scroll->FitInside();
       }
       pages_[v.id] = p;
       reverse_[p] = v.id;
@@ -1200,15 +1522,16 @@ class Frame : public wxFrame, public wxEventFilter {
       n->AddPage(p, W(v.title + (v.location == DODEV2_EDITOR
                                      ? " #" + std::to_string(v.id)
                                      : "")));
-      if (v.location == DODEV2_EDITOR && !previous.count(v.id)) newest = v.id;
+      if (v.location == DODEV2_EDITOR && !previous.count(v.id))
+        newest = v.id;
       if (v.location == DODEV2_OUTPUT && !previous.count(v.id))
         newOutput = v.id;
       queueTheme(n);
     }
     auto focus = newest ? newest : prev;
     if (focus && pages_.count(focus)) {
-      auto* p = pages_[focus];
-      auto* n = static_cast<Tabs*>(p->GetParent());
+      auto *p = pages_[focus];
+      auto *n = static_cast<Tabs *>(p->GetParent());
       n->SetSelection(n->FindTab(p));
     } else if (selected && editor_->FindTab(selected) != wxNOT_FOUND)
       editor_->SetSelection(editor_->FindTab(selected));
@@ -1222,11 +1545,11 @@ class Frame : public wxFrame, public wxEventFilter {
     refreshing_ = false;
     updateDocument();
   }
-  void run(const std::string& cmd, Dodev2View v = 0) {
+  void run(const std::string &cmd, Dodev2View v = 0) {
     action([&] {
       SlowOperation timing(home_ / "performance.log", "command:" + cmd);
       updateDocument();
-      auto* e = active();
+      auto *e = active();
       if (!host_.execute(cmd, v))
         warn("Plugin command failed: " + cmd);
       else
@@ -1234,7 +1557,7 @@ class Frame : public wxFrame, public wxEventFilter {
       refresh();
     });
   }
-  bool isLoaded(const std::string& id) {
+  bool isLoaded(const std::string &id) {
     auto ids = host_.pluginIds();
     return std::find(ids.begin(), ids.end(), id) != ids.end();
   }
@@ -1245,7 +1568,7 @@ class Frame : public wxFrame, public wxEventFilter {
                              exe.parent_path() / "plugins-v2",
                              exe.parent_path().parent_path() / "plugins-v2"});
   }
-  bool togglePlugin(const PluginCandidate& p, bool enabled) {
+  bool togglePlugin(const PluginCandidate &p, bool enabled) {
     std::string error;
     if (!setPluginEnabled(host_, config_, p, enabled, error)) {
       warn(error);
@@ -1261,7 +1584,8 @@ class Frame : public wxFrame, public wxEventFilter {
     if (!errors.empty()) {
       std::string all =
           "Some enabled plugins could not be loaded and were unchecked:\n";
-      for (auto& e : errors) all += e + "\n";
+      for (auto &e : errors)
+        all += e + "\n";
       warn(all);
       action([&] { saveCore(); });
     }
@@ -1270,9 +1594,10 @@ class Frame : public wxFrame, public wxEventFilter {
   void loadPlugin() {
     wxFileDialog d(this, "Select trusted V2 plugin manifest", wxEmptyString,
                    "plugin.json", "Plugin manifest|plugin.json");
-    if (d.ShowModal() != wxID_OK) return;
+    if (d.ShowModal() != wxID_OK)
+      return;
     auto manifest = fs::canonical(F(d.GetPath()));
-    for (auto& c : discoverPlugins({manifest.parent_path()}))
+    for (auto &c : discoverPlugins({manifest.parent_path()}))
       if (c.manifest == manifest) {
         togglePlugin(c, true);
         return;
@@ -1280,103 +1605,113 @@ class Frame : public wxFrame, public wxEventFilter {
     warn("No compatible plugin manifest");
   }
   void unloadPlugin() { settings("Plugins"); }
-  void settings(const std::string& initial = {}) {
-    wxDialog d(this, wxID_ANY, "Settings", wxDefaultPosition, wxSize(720, 550),
+  void settings(const std::string &initial = {}) {
+    wxDialog d(this, wxID_ANY, "Settings", wxDefaultPosition, wxSize(850, 760),
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
-    auto* s = new wxBoxSizer(wxVERTICAL);
-    auto* book = new Tabs(&d, false);
+    auto *s = new wxBoxSizer(wxVERTICAL);
+    auto *book = new Tabs(&d, false);
     s->Add(book, 1, wxALL | wxEXPAND, 6);
     CoreSettings draft = config_;
-    auto page = [&](const char* title) {
-      auto* p = new wxPanel(book);
+    auto page = [&](const char *title) {
+      auto *p = new wxPanel(book);
       p->SetSizer(new wxBoxSizer(wxVERTICAL));
       book->AddPage(p, title);
       return p;
     };
-    auto textField = [&](wxPanel* p, const char* label,
-                         const std::string& value) {
+    auto textField = [&](wxPanel *p, const char *label,
+                         const std::string &value) {
       p->GetSizer()->Add(new wxStaticText(p, wxID_ANY, label), 0, wxALL, 4);
-      auto* c = new wxTextCtrl(p, wxID_ANY, W(value));
+      auto *c = new wxTextCtrl(p, wxID_ANY, W(value));
       p->GetSizer()->Add(c, 0, wxEXPAND | wxALL, 4);
       return c;
     };
-    auto check = [&](wxPanel* p, const char* label, bool value) {
-      auto* c = new wxCheckBox(p, wxID_ANY, label);
+    auto check = [&](wxPanel *p, const char *label, bool value) {
+      auto *c = new wxCheckBox(p, wxID_ANY, label);
       c->SetValue(value);
       p->GetSizer()->Add(c, 0, wxALL, 5);
       return c;
     };
-    auto spin = [&](wxPanel* p, const char* label, int value, int low,
+    auto spin = [&](wxPanel *p, const char *label, int value, int low,
                     int high) {
       p->GetSizer()->Add(new wxStaticText(p, wxID_ANY, label), 0, wxALL, 4);
-      auto* c =
+      auto *c =
           new wxSpinCtrl(p, wxID_ANY, wxEmptyString, wxDefaultPosition,
                          wxDefaultSize, wxSP_ARROW_KEYS, low, high, value);
       p->GetSizer()->Add(c, 0, wxALL, 4);
       return c;
     };
-    auto* general = page("General");
-    auto* local = check(general, "Prefer project-local workspace settings",
+    auto *general = page("General");
+    auto *local = check(general, "Prefer project-local workspace settings",
                         draft.localStorage);
-    auto* appearance = page("Themes");
+    auto *appearance = page("Themes");
     wxArrayString themeNames;
-    for (auto& pal : palettes) themeNames.Add(W(pal.name));
-    auto* themeChoice = new wxChoice(appearance, wxID_ANY, wxDefaultPosition,
+    for (auto &pal : palettes)
+      themeNames.Add(W(pal.name));
+    auto *themeChoice = new wxChoice(appearance, wxID_ANY, wxDefaultPosition,
                                      wxDefaultSize, themeNames);
     themeChoice->SetStringSelection(W(draft.theme));
     appearance->GetSizer()->Add(themeChoice, 0, wxALL | wxEXPAND, 5);
-    auto* ed = page("Editor");
-    auto* font = textField(ed, "Font family", draft.font);
-    auto* size = spin(ed, "Font size", draft.fontSize, 8, 48);
-    auto* tab = spin(ed, "Tab width", draft.tabWidth, 1, 16);
-    auto* tabs = check(ed, "Use tabs", draft.useTabs);
-    auto* numbers = check(ed, "Line numbers", draft.lineNumbers);
-    auto* wrap = check(ed, "Word wrap", draft.wrap);
-    auto* syntax = page("Syntax Highlighting");
-    auto* highlighting =
-        check(syntax, "Enable C/C++ syntax highlighting", draft.syntax);
-    std::map<std::string, wxColourPickerCtrl*> syntaxPickers;
-    for (auto role : {"keyword", "string", "comment"}) {
-      syntax->GetSizer()->Add(new wxStaticText(syntax, wxID_ANY, W(role)), 0,
-                              wxALL, 4);
-      auto* picker = new wxColourPickerCtrl(
-          syntax, wxID_ANY, syntaxColor(role), wxDefaultPosition, wxDefaultSize,
-          wxCLRP_DEFAULT_STYLE | wxCLRP_USE_TEXTCTRL);
-      syntax->GetSizer()->Add(picker, 0, wxALL, 4);
-      syntaxPickers[role] = picker;
-    }
-    auto* term = page("Terminal");
-    auto* shell = textField(
+    auto *ed = page("Editor");
+    auto *font = textField(ed, "Font family", draft.font);
+    auto *size = spin(ed, "Font size", draft.fontSize, 8, 48);
+    auto *tab = spin(ed, "Tab width", draft.tabWidth, 1, 16);
+    auto *tabs = check(ed, "Use tabs", draft.useTabs);
+    auto *numbers = check(ed, "Line numbers", draft.lineNumbers);
+    auto *wrap = check(ed, "Word wrap", draft.wrap);
+    auto *syntax = page("Syntax Highlighting");
+    auto *highlighting =
+        check(syntax, "Enable syntax highlighting for all supported languages",
+              draft.syntax);
+    auto *syntaxPanel = new SyntaxSettingsPanel(
+        syntax, draft.theme, draft.syntaxRules,
+        wxFont(wxFontInfo(draft.fontSize).Family(wxFONTFAMILY_TELETYPE)));
+    syntax->GetSizer()->Add(syntaxPanel, 1, wxEXPAND | wxALL, 4);
+    themeChoice->Bind(wxEVT_CHOICE, [=](wxCommandEvent &) {
+      syntaxPanel->setPreviewTheme(S(themeChoice->GetStringSelection()));
+    });
+    auto *term = page("Terminal");
+    auto *shell = textField(
         term, "Shell (empty = default; Windows: cmd or pwsh)", draft.shell);
-    auto* scroll = spin(term, "Scrollback lines", draft.scrollback, 100, 50000);
-    auto* keys = page("Keyboard Shortcuts");
+    auto *scroll = spin(term, "Scrollback lines", draft.scrollback, 100, 50000);
+    wxArrayString profileNames;
+    for (const auto &p : profiles(draft))
+      profileNames.Add(W(p.name));
+    term->GetSizer()->Add(
+        new wxStaticText(term, wxID_ANY, "Default terminal profile"), 0, wxALL,
+        4);
+    auto *profileChoice = new wxChoice(term, wxID_ANY, wxDefaultPosition,
+                                       wxDefaultSize, profileNames);
+    if (!profileChoice->SetStringSelection(W(draft.defaultTerminalProfile)))
+      profileChoice->SetSelection(0);
+    term->GetSizer()->Add(profileChoice, 0, wxALL | wxEXPAND, 4);
+    auto *keys = page("Keyboard Shortcuts");
     keys->GetSizer()->Add(
         new wxStaticText(
             keys, wxID_ANY,
             "Registered plugin shortcuts (read-only in this alpha)."),
         0, wxALL, 5);
-    auto* keyList = new wxListCtrl(keys, wxID_ANY, wxDefaultPosition,
+    auto *keyList = new wxListCtrl(keys, wxID_ANY, wxDefaultPosition,
                                    wxDefaultSize, wxLC_REPORT);
     keyList->InsertColumn(0, "Command");
     keyList->InsertColumn(1, "Shortcut");
     long row = 0;
-    for (auto& k : host_.shortcuts()) {
+    for (auto &k : host_.shortcuts()) {
       keyList->InsertItem(row, W(k.command));
       keyList->SetItem(row++, 1, W(k.key));
     }
     keyList->SetColumnWidth(0, 200);
     keyList->SetColumnWidth(1, 150);
     keys->GetSizer()->Add(keyList, 1, wxALL | wxEXPAND, 5);
-    auto* pluginPage = page("Plugins");
-    auto* directory = textField(pluginPage, "Additional plugin directory",
+    auto *pluginPage = page("Plugins");
+    auto *directory = textField(pluginPage, "Additional plugin directory",
                                 config_.pluginDirectory);
-    auto* dirs = new wxBoxSizer(wxHORIZONTAL);
-    auto* browse = new wxButton(pluginPage, wxID_ANY, "Browse...");
-    auto* rescan = new wxButton(pluginPage, wxID_ANY, "Rescan / Apply path");
+    auto *dirs = new wxBoxSizer(wxHORIZONTAL);
+    auto *browse = new wxButton(pluginPage, wxID_ANY, "Browse...");
+    auto *rescan = new wxButton(pluginPage, wxID_ANY, "Rescan / Apply path");
     dirs->Add(browse, 0, wxALL, 4);
     dirs->Add(rescan, 0, wxALL, 4);
     pluginPage->GetSizer()->Add(dirs);
-    auto* pluginList = new wxCheckListBox(pluginPage, wxID_ANY);
+    auto *pluginList = new wxCheckListBox(pluginPage, wxID_ANY);
     pluginPage->GetSizer()->Add(pluginList, 1, wxEXPAND | wxALL, 5);
     pluginPage->GetSizer()->Add(
         new wxStaticText(pluginPage, wxID_ANY,
@@ -1387,7 +1722,7 @@ class Frame : public wxFrame, public wxEventFilter {
     auto scan = [&] {
       candidates = availablePlugins();
       pluginList->Clear();
-      for (auto& c : candidates) {
+      for (auto &c : candidates) {
         auto index = pluginList->Append(
             W(c.name + " — " + pathToUtf8(c.manifest.parent_path())));
         pluginList->Check(index, isLoaded(c.id));
@@ -1409,52 +1744,53 @@ class Frame : public wxFrame, public wxEventFilter {
       saveCore();
       scan();
     };
-    browse->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) {
+    browse->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) {
       wxDirDialog pick(&d, "Select plugin directory", directory->GetValue());
       if (pick.ShowModal() == wxID_OK) {
         directory->SetValue(pick.GetPath());
         action(applyPath);
       }
     });
-    rescan->Bind(wxEVT_BUTTON, [&](wxCommandEvent&) { action(applyPath); });
+    rescan->Bind(wxEVT_BUTTON, [&](wxCommandEvent &) { action(applyPath); });
     scan();
-    std::map<std::string, wxPanel*> panels;
+    std::map<std::string, wxPanel *> panels;
     std::vector<std::pair<Setting, std::function<std::string()>>> reads;
     auto rebuildSettings = [&] {
       std::map<std::pair<std::string, std::string>, std::string> pending;
-      for (auto& x : reads)
+      for (auto &x : reads)
         if (isLoaded(x.first.owner))
           pending[{x.first.owner, x.first.id}] = x.second();
       reads.clear();
-      for (auto& item : panels) {
+      for (auto &item : panels) {
         int i = wxNOT_FOUND;
         for (size_t j = 0; j < book->GetPageCount(); ++j)
           if (book->GetPage(j) == item.second) {
             i = int(j);
             break;
           }
-        if (i != wxNOT_FOUND) book->DeletePage(i);
+        if (i != wxNOT_FOUND)
+          book->DeletePage(i);
       }
       panels.clear();
       for (auto x : host_.settings()) {
         if (pending.count({x.owner, x.id}))
           x.value = pending.at({x.owner, x.id});
-        auto*& p = panels[x.owner];
+        auto *&p = panels[x.owner];
         if (!p) {
           p = new wxPanel(book);
           p->SetSizer(new wxBoxSizer(wxVERTICAL));
           book->AddPage(p, W(x.owner));
         }
-        auto* l = p->GetSizer();
+        auto *l = p->GetSizer();
         if (x.type == "bool") {
-          auto* c = new wxCheckBox(p, wxID_ANY, W(x.label));
+          auto *c = new wxCheckBox(p, wxID_ANY, W(x.label));
           c->SetValue(x.value == "true");
           l->Add(c, 0, wxALL, 6);
           reads.push_back(
               {x, [c] { return c->GetValue() ? "true" : "false"; }});
         } else if (x.type == "color") {
           l->Add(new wxStaticText(p, wxID_ANY, W(x.label)), 0, wxALL, 6);
-          auto* c = new wxColourPickerCtrl(
+          auto *c = new wxColourPickerCtrl(
               p, wxID_ANY, wxColour(W(x.value)), wxDefaultPosition,
               wxDefaultSize, wxCLRP_DEFAULT_STYLE | wxCLRP_USE_TEXTCTRL);
           l->Add(c, 0, wxALL | wxEXPAND, 6);
@@ -1464,7 +1800,7 @@ class Frame : public wxFrame, public wxEventFilter {
                            }});
         } else {
           l->Add(new wxStaticText(p, wxID_ANY, W(x.label)), 0, wxALL, 6);
-          auto* c = new wxTextCtrl(p, wxID_ANY, W(x.value));
+          auto *c = new wxTextCtrl(p, wxID_ANY, W(x.value));
           l->Add(c, 0, wxALL | wxEXPAND, 6);
           reads.push_back({x, [c] { return S(c->GetValue()); }});
         }
@@ -1472,16 +1808,17 @@ class Frame : public wxFrame, public wxEventFilter {
       theme(book);
     };
     rebuildSettings();
-    pluginList->Bind(wxEVT_CHECKLISTBOX, [&](wxCommandEvent& e) {
+    pluginList->Bind(wxEVT_CHECKLISTBOX, [&](wxCommandEvent &e) {
       auto i = e.GetInt();
-      if (i < 0 || size_t(i) >= candidates.size()) return;
+      if (i < 0 || size_t(i) >= candidates.size())
+        return;
       auto c = candidates[i];
       action([&] { togglePlugin(c, pluginList->IsChecked(i)); });
       scan();
       rebuildSettings();
       keyList->DeleteAllItems();
       long r = 0;
-      for (auto& k : host_.shortcuts()) {
+      for (auto &k : host_.shortcuts()) {
         keyList->InsertItem(r, W(k.command));
         keyList->SetItem(r++, 1, W(k.key));
       }
@@ -1507,26 +1844,17 @@ class Frame : public wxFrame, public wxEventFilter {
       draft.wrap = wrap->GetValue();
       draft.syntax = highlighting->GetValue();
       draft.shell = S(shell->GetValue());
+      draft.defaultTerminalProfile = S(profileChoice->GetStringSelection());
       draft.scrollback = scroll->GetValue();
-      for (auto& item : syntaxPickers) {
-        auto value = S(item.second->GetColour().GetAsString(wxC2S_HTML_SYNTAX));
-        if (value != S(syntaxColor(item.first).GetAsString(wxC2S_HTML_SYNTAX)))
-          draft.syntaxColors[item.first] = value;
-      }
+      draft.syntaxRules = syntaxPanel->value();
       draft.pluginDirectory = config_.pluginDirectory;
       draft.enabledPlugins = config_.enabledPlugins;
+      draft.recentFiles = config_.recentFiles;
+      draft.recentFolders = config_.recentFolders;
       draft.save(home_ / "settings.json");
       config_ = draft;
       host_.selectTheme(config_.theme);
-      for (auto& item : docs_) {
-        auto ext = item.second.extension().string();
-        item.first->SetLexer(config_.syntax && (ext == ".cpp" || ext == ".c" ||
-                                                ext == ".hpp" || ext == ".h" ||
-                                                ext == ".cc")
-                                 ? wxSTC_LEX_CPP
-                                 : wxSTC_LEX_NULL);
-      }
-      for (auto& x : reads)
+      for (auto &x : reads)
         if (!host_.setSetting(x.first.owner, x.first.id, x.second()))
           warn("Invalid or unwritable setting: " + x.first.id);
       theme(this);
@@ -1535,41 +1863,45 @@ class Frame : public wxFrame, public wxEventFilter {
   }
   void menus() {
     paletteCommands_.clear();
-    auto* bar = new wxMenuBar;
-    std::map<std::string, wxMenu*> m;
+    auto *bar = new wxMenuBar;
+    std::map<std::string, wxMenu *> m;
     for (auto name :
          {"File", "Go", "Edit", "Selection", "Terminal", "Run", "Tools", "View",
           "Plugins", "Settings", "Help", "About"}) {
-      auto* menu = new wxMenu;
+      auto *menu = new wxMenu;
       m[name] = menu;
       bar->Append(menu, W(name));
     }
-    auto add = [&](wxMenu* menu, const wxString& title,
+    auto add = [&](wxMenu *menu, const wxString &title,
                    std::function<void()> cb) {
       auto id = wxWindow::NewControlId();
       menu->Append(id, title);
       paletteCommands_.push_back({S(title.BeforeFirst('\t')), cb});
-      menu->Bind(wxEVT_MENU, [this, cb](wxCommandEvent&) { action(cb); }, id);
+      menu->Bind(wxEVT_MENU, [this, cb](wxCommandEvent &) { action(cb); }, id);
       return id;
     };
     add(m["File"], "New File\tCtrl+N", [this] { newFile(); });
     add(m["File"], "Open File\tCtrl+O", [this] { openFile(); });
     add(m["File"], "Open Folder", [this] { changeFolder(false); });
     add(m["File"], "Close Folder", [this] { changeFolder(true); });
+    addRecentMenus(m["File"]);
     m["File"]->AppendSeparator();
     add(m["File"], "Save current\tCtrl+S", [this] { save(active()); });
     add(m["File"], "Save All", [this] {
-      for (auto& d : docs_)
-        if (!save(d.first)) break;
+      for (auto &d : docs_)
+        if (!save(d.first))
+          break;
     });
     add(m["File"], "Close Tab\tCtrl+W", [this] { closeTab(); });
     m["File"]->AppendSeparator();
     add(m["Go"], "Quick Open...\tCtrl+P", [this] { quickFile(); });
     add(m["Go"], "Next Editor Tab\tCtrl+Tab", [this] {
-      if (editor_->GetPageCount()) editor_->AdvanceSelection(true);
+      if (editor_->GetPageCount())
+        editor_->AdvanceSelection(true);
     });
     add(m["Go"], "Previous Editor Tab\tCtrl+Shift+Tab", [this] {
-      if (editor_->GetPageCount()) editor_->AdvanceSelection(false);
+      if (editor_->GetPageCount())
+        editor_->AdvanceSelection(false);
     });
     add(m["Go"], "Go to Line...\tCtrl+G", [this] { goLine(); });
     add(m["View"], "Command Palette...\tCtrl+Shift+P",
@@ -1577,43 +1909,57 @@ class Frame : public wxFrame, public wxEventFilter {
     add(m["Edit"], "Find...\tCtrl+F", [this] { findDocument(); });
     add(m["Edit"], "Find in Files...\tCtrl+Shift+F", [this] { focusSearch(); });
     add(m["Edit"], "Undo\tCtrl+Z", [this] {
-      if (auto* e = active()) e->Undo();
+      if (auto *e = active())
+        e->Undo();
     });
     add(m["Edit"], "Redo\tCtrl+Y", [this] {
-      if (auto* e = active()) e->Redo();
+      if (auto *e = active())
+        e->Redo();
     });
     add(m["Edit"], "Copy\tCtrl+C", [this] {
-      if (auto* e = active()) e->Copy();
+      if (auto *e = active())
+        e->Copy();
     });
     add(m["Edit"], "Paste\tCtrl+V", [this] {
-      if (auto* e = active()) e->Paste();
+      if (auto *e = active())
+        e->Paste();
     });
     add(m["Selection"], "Select All\tCtrl+A", [this] {
-      if (auto* e = active()) e->SelectAll();
+      if (auto *e = active())
+        e->SelectAll();
     });
     add(m["Terminal"], "New Terminal\tCtrl+Shift+`", [this] { newTerminal(); });
+    add(m["Terminal"], "New Terminal with Profile...",
+        [this] { chooseTerminalProfile(); });
+    add(m["Terminal"], "Select Default Profile...",
+        [this] { chooseTerminalProfile(true); });
+    add(m["Terminal"], "Export Output...", [this] {
+      if (auto *t = selectedTerminal())
+        t->exportOutput();
+    });
     add(m["Terminal"], "Focus Terminal", [this] {
       showPane("output", true);
-      if (auto* t = selectedTerminal())
+      if (auto *t = selectedTerminal())
         t->widget->SetFocus();
       else if (!terminals_.empty()) {
-        auto* t = terminals_.back();
+        auto *t = terminals_.back();
         output_->SetSelection(output_->FindTab(t));
         t->widget->SetFocus();
       } else
         newTerminal();
     });
     add(m["Terminal"], "Interrupt Terminal", [this] {
-      if (auto* t = selectedTerminal()) t->session.interrupt();
+      if (auto *t = selectedTerminal())
+        t->session.interrupt();
     });
     add(m["Terminal"], "Clear Terminal", [this] {
-      if (auto* t = selectedTerminal()) {
+      if (auto *t = selectedTerminal()) {
         t->screen.clear();
         t->widget->Refresh();
       }
     });
     add(m["Terminal"], "Restart Terminal", [this] {
-      if (auto* t = selectedTerminal()) {
+      if (auto *t = selectedTerminal()) {
         t->restart();
       }
     });
@@ -1636,6 +1982,10 @@ class Frame : public wxFrame, public wxEventFilter {
       nativeThemeName_.clear();
       theme(this);
     });
+    add(m["View"], "Files", [this] { showWorkspaceTab(files_); });
+    add(m["View"], "Search", [this] { focusSearch(); });
+    add(m["View"], "Select Plugin Workspace Tab...",
+        [this] { selectWorkspaceTab(); });
     add(m["View"], "Refresh Files", [this] { resetFiles(); });
     add(m["Settings"], "Select theme...", [this] { chooseTheme(); });
     add(m["Settings"], "Settings...", [this] { settings(); });
@@ -1646,19 +1996,20 @@ class Frame : public wxFrame, public wxEventFilter {
     add(m["Help"], "Documentation",
         [] { wxLaunchDefaultBrowser("https://simpletransaction.com/editor"); });
     add(m["About"], "About DoDevEditor", [this] {
-      wxMessageBox("DoDevEditor 6.0 alpha.6 — SDK V2 foundation", "About", wxOK,
-                   this);
+      wxMessageBox("DoDevEditor 6.0 alpha.11 — SDK V2 foundation", "About",
+                   wxOK, this);
     });
     std::map<std::string, std::string> last;
-    for (auto& v : host_.menus()) {
-      if (!m.count(v.location)) continue;
-      auto* menu = m[v.location];
+    for (auto &v : host_.menus()) {
+      if (!m.count(v.location))
+        continue;
+      auto *menu = m[v.location];
       if (v.location == "Tools" && last.count(v.location) &&
           last[v.location] != v.owner)
         menu->AppendSeparator();
       last[v.location] = v.owner;
       auto title = W(host_.commands().at(v.command).title);
-      for (auto& k : host_.shortcuts())
+      for (auto &k : host_.shortcuts())
         if (k.command == v.command) {
           title += wxString("\t") + W(k.key);
           break;
@@ -1667,36 +2018,42 @@ class Frame : public wxFrame, public wxEventFilter {
     }
     m["File"]->AppendSeparator();
     add(m["File"], "Exit", [this] { Close(); });
-    auto* old = GetMenuBar();
+    auto *old = GetMenuBar();
     SetMenuBar(bar);
-    if (old && old != bar) delete old;
+    if (old && old != bar)
+      delete old;
     bar->SetBackgroundColour(color("panel.background"));
     bar->SetForegroundColour(color("panel.foreground"));
   }
 
- public:
+public:
   ~Frame() override {
     closing_ = true;
-    if (filterInstalled_) wxEvtHandler::RemoveFilter(this);
-    if (searchJob_) searchJob_->cancelled = true;
-    if (indexJob_) indexJob_->cancelled = true;
-    for (auto* t : terminals_) t->session.requestClose();
-    if (dockReady_) docking_.UnInit();
+    if (filterInstalled_)
+      wxEvtHandler::RemoveFilter(this);
+    if (searchJob_)
+      searchJob_->cancelled = true;
+    if (indexJob_)
+      indexJob_->cancelled = true;
+    for (auto *t : terminals_)
+      t->session.requestClose();
+    if (dockReady_)
+      docking_.UnInit();
   }
   Frame()
-      : wxFrame(nullptr, wxID_ANY, "DoDevEditor 6.0 Alpha 7", wxDefaultPosition,
-                wxSize(1100, 700)) {
+      : wxFrame(nullptr, wxID_ANY, "DoDevEditor 6.0 Alpha 11",
+                wxDefaultPosition, wxSize(1100, 700)) {
     wxInitAllImageHandlers();
     try {
       config_ = CoreSettings::load(home_ / "settings.json");
       host_.selectTheme(config_.theme);
-    } catch (const std::exception& e) {
+    } catch (const std::exception &e) {
       warn(e.what());
     }
     nativePalette(host_.roles());
     nativeThemeName_ = host_.themeName();
     CreateStatusBar();
-    workspace_ = new Tabs(this);
+    workspace_ = new Tabs(this, false, true);
     editor_ = new Tabs(this);
     output_ = new Tabs(this);
     files_ = new wxTreeCtrl(workspace_, wxID_ANY, wxDefaultPosition,
@@ -1704,7 +2061,8 @@ class Frame : public wxFrame, public wxEventFilter {
     workspace_->AddPage(files_, "Files");
     createSearch();
     resetFiles();
-    for (auto* n : {workspace_, editor_, output_}) bindTabs(n);
+    for (auto *n : {workspace_, editor_, output_})
+      bindTabs(n);
     docking_.SetManagedWindow(this);
     applyDockArt(docking_, color("window.background"),
                  color("panel.background"), color("button.background"),
@@ -1732,51 +2090,57 @@ class Frame : public wxFrame, public wxEventFilter {
                                   .DestroyOnClose(false));
     dockReady_ = true;
     docking_.Update();
-    files_->Bind(wxEVT_TREE_ITEM_EXPANDING, [this](wxTreeEvent& e) {
+    files_->Bind(wxEVT_TREE_ITEM_EXPANDING, [this](wxTreeEvent &e) {
       populateFiles(e.GetItem());
       e.Skip();
     });
-    files_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent& e) {
+    files_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent &e) {
       action([&] {
         auto i = fileNodes_.find(e.GetItem().GetID());
-        if (i == fileNodes_.end()) return;
+        if (i == fileNodes_.end())
+          return;
         auto entries = workspaceEntries(root_, i->second.parent_path());
-        for (auto& entry : entries)
+        for (auto &entry : entries)
           if (entry.path == i->second && !entry.directory) {
             openFile(entry.path);
             break;
           }
       });
     });
-    files_->Bind(wxEVT_TREE_ITEM_MENU, [this](wxTreeEvent& e) {
+    files_->Bind(wxEVT_TREE_ITEM_MENU, [this](wxTreeEvent &e) {
       auto i = fileNodes_.find(e.GetItem().GetID());
-      if (i == fileNodes_.end()) return;
+      if (i == fileNodes_.end())
+        return;
       auto path = i->second;
       wxMenu m;
-      auto add = [&](const wxString& title, std::function<void()> cb) {
+      auto add = [&](const wxString &title, std::function<void()> cb) {
         auto id = wxWindow::NewControlId();
         m.Append(id, title);
-        m.Bind(wxEVT_MENU, [this, cb](wxCommandEvent&) { action(cb); }, id);
+        m.Bind(wxEVT_MENU, [this, cb](wxCommandEvent &) { action(cb); }, id);
       };
-      if (fs::is_regular_file(path)) add("Open", [=] { openFile(path); });
+      if (fs::is_regular_file(path))
+        add("Open", [=] { openFile(path); });
       add("Copy Path", [=] { copyText(pathToUtf8(path)); });
       add("Refresh Files", [this] { resetFiles(); });
       files_->PopupMenu(&m);
     });
     editor_->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED,
-                  [this](wxAuiNotebookEvent& e) {
-                    if (!refreshing_) updateDocument();
+                  [this](wxAuiNotebookEvent &e) {
+                    if (!refreshing_)
+                      updateDocument();
                     e.Skip();
                   });
-    Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& e) {
+    Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent &e) {
       if (e.CanVeto() && !confirmAll()) {
         e.Veto();
         return;
       }
       closing_ = true;
       timer_.Stop();
-      if (searchJob_) searchJob_->cancelled = true;
-      if (indexJob_) indexJob_->cancelled = true;
+      if (searchJob_)
+        searchJob_->cancelled = true;
+      if (indexJob_)
+        indexJob_->cancelled = true;
       closeTerminals();
       if (dockReady_) {
         docking_.UnInit();
@@ -1786,8 +2150,9 @@ class Frame : public wxFrame, public wxEventFilter {
     });
     Bind(
         wxEVT_TIMER,
-        [this](wxTimerEvent&) {
-          if (!closing_) pollJobs();
+        [this](wxTimerEvent &) {
+          if (!closing_)
+            pollJobs();
         },
         timer_.GetId());
     timer_.Start(30);
@@ -1809,12 +2174,12 @@ class Frame : public wxFrame, public wxEventFilter {
   }
 };
 class App : public wxApp {
- public:
+public:
   bool OnInit() override {
-    auto* f = new Frame;
+    auto *f = new Frame;
     f->Show();
     return true;
   }
 };
-}  // namespace
+} // namespace
 wxIMPLEMENT_APP(App);

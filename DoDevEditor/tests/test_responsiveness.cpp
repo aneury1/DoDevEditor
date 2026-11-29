@@ -1,13 +1,13 @@
+#include <chrono>
 #include <dodev/v2/BackgroundResult.h>
 #include <dodev/v2/ViewDiff.h>
 #include <dodev/v2/WorkspaceSearch.h>
-
-#include <chrono>
 #include <iostream>
 #include <stdexcept>
 using namespace dodev::v2;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
 int main() {
   try {
     View a{1,
@@ -23,7 +23,7 @@ int main() {
     b = a;
     b.controls[0].selection = "row";
     CHECK(!sameView(a, b));
-    auto job = background<int>([](const std::atomic<bool>& cancelled) {
+    auto job = background<int>([](const std::atomic<bool> &cancelled) {
       while (!cancelled)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
       return 42;
@@ -49,7 +49,7 @@ int main() {
                           SearchOptions{"test"}, 1000, &stop)
               .hits.empty());
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

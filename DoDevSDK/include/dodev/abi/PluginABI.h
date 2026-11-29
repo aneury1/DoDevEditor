@@ -16,15 +16,15 @@ typedef struct Dodev2Host Dodev2Host;
 /* All functions are UI-thread-only. Input strings are UTF-8, borrowed for the
  * duration of the call; host copies registrations. No exceptions across ABI.
  * Return 1 on success, 0 on failure; handles 0 indicate failure. */
-typedef int (*Dodev2Action)(void*, Dodev2View);
-typedef int (*Dodev2Factory)(void*, Dodev2View);
-typedef int (*Dodev2Event)(void*, const char*, const char*);
+typedef int (*Dodev2Action)(void *, Dodev2View);
+typedef int (*Dodev2Factory)(void *, Dodev2View);
+typedef int (*Dodev2Event)(void *, const char *, const char *);
 /* Worker must not call any host function. Completion and destroy run on the
  * host thread; cancellation is a thread-safe predicate. */
-typedef int (*Dodev2Cancelled)(void*);
-typedef void (*Dodev2JobWork)(void*, Dodev2Cancelled, void*);
-typedef int (*Dodev2JobFinish)(void*, int);
-typedef void (*Dodev2JobDestroy)(void*);
+typedef int (*Dodev2Cancelled)(void *);
+typedef void (*Dodev2JobWork)(void *, Dodev2Cancelled, void *);
+typedef int (*Dodev2JobFinish)(void *, int);
+typedef void (*Dodev2JobDestroy)(void *);
 enum Dodev2Location {
   DODEV2_WORKSPACE = 1,
   DODEV2_EDITOR,
@@ -42,44 +42,47 @@ enum Dodev2Control {
   DODEV2_TEXT_AREA,
   DODEV2_PASSWORD,
   DODEV2_HTML,
-  DODEV2_IMAGE
+  DODEV2_IMAGE,
+  DODEV2_CHOICE
 };
 enum Dodev2Scope { DODEV2_GLOBAL = 1, DODEV2_PROJECT };
 struct Dodev2Host {
   uint32_t abi, size;
-  void* context;
-  int (*command)(void*, const char*, const char*, Dodev2Action, void*);
-  int (*menu)(void*, const char*, const char*);
-  int (*shortcut)(void*, const char*, const char*);
-  int (*setting)(void*, const char*, const char*, const char*, const char*);
-  int (*factory)(void*, const char*, const char*, int, Dodev2Factory, void*);
-  Dodev2View (*open)(void*, const char*, int);
-  int (*control)(void*, Dodev2View, int, const char*, const char*, const char*,
-                 const char*);
-  int (*set_value)(void*, Dodev2View, const char*, const char*);
+  void *context;
+  int (*command)(void *, const char *, const char *, Dodev2Action, void *);
+  int (*menu)(void *, const char *, const char *);
+  int (*shortcut)(void *, const char *, const char *);
+  int (*setting)(void *, const char *, const char *, const char *,
+                 const char *);
+  int (*factory)(void *, const char *, const char *, int, Dodev2Factory,
+                 void *);
+  Dodev2View (*open)(void *, const char *, int);
+  int (*control)(void *, Dodev2View, int, const char *, const char *,
+                 const char *, const char *);
+  int (*set_value)(void *, Dodev2View, const char *, const char *);
   /* Returned strings are copied by caller before next API call. */
-  const char* (*value)(void*, Dodev2View, const char*);
-  const char* (*get_setting)(void*, const char*);
-  int (*set_setting)(void*, const char*, const char*);
-  const char* (*metadata)(void*, const char*);
-  const char* (*storage_path)(void*, int, const char*, const char*);
-  int (*subscribe)(void*, const char*, Dodev2Event, void*);
-  void (*log)(void*, const char*);
-  int (*replace_document)(void*, const char*);
+  const char *(*value)(void *, Dodev2View, const char *);
+  const char *(*get_setting)(void *, const char *);
+  int (*set_setting)(void *, const char *, const char *);
+  const char *(*metadata)(void *, const char *);
+  const char *(*storage_path)(void *, int, const char *, const char *);
+  int (*subscribe)(void *, const char *, Dodev2Event, void *);
+  void (*log)(void *, const char *);
+  int (*replace_document)(void *, const char *);
   /* Optional additive V2 job extensions. Takes ownership only on success. */
-  int (*submit_job)(void*, Dodev2View, Dodev2JobWork, Dodev2JobFinish,
-                    Dodev2JobDestroy, void*);
-  int (*cancel_jobs)(void*, Dodev2View);
-  int (*jobs_pending)(void*, Dodev2View);
+  int (*submit_job)(void *, Dodev2View, Dodev2JobWork, Dodev2JobFinish,
+                    Dodev2JobDestroy, void *);
+  int (*cancel_jobs)(void *, Dodev2View);
+  int (*jobs_pending)(void *, Dodev2View);
 };
 typedef struct Dodev2Plugin {
   uint32_t abi, size;
-  void* (*create)(const Dodev2Host*);
-  int (*load)(void*);
-  void (*unload)(void*);
-  void (*destroy)(void*);
+  void *(*create)(const Dodev2Host *);
+  int (*load)(void *);
+  void (*unload)(void *);
+  void (*destroy)(void *);
 } Dodev2Plugin;
-typedef const Dodev2Plugin* (*Dodev2Entry)(void);
+typedef const Dodev2Plugin *(*Dodev2Entry)(void);
 #ifdef __cplusplus
 }
 #endif

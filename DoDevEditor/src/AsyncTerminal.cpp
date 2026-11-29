@@ -1,5 +1,4 @@
 #include "AsyncTerminal.h"
-
 #include <algorithm>
 #include <chrono>
 #include <exception>
@@ -7,31 +6,37 @@ namespace dodev {
 AsyncTerminal::AsyncTerminal() : worker_([this] { loop(); }) {}
 AsyncTerminal::~AsyncTerminal() {
   requestClose();
-  if (worker_.joinable()) worker_.join();
+  if (worker_.joinable())
+    worker_.join();
 }
-bool AsyncTerminal::start(const fs::path& cwd, const std::string& shell) {
+bool AsyncTerminal::start(const fs::path &cwd, const std::string &shell,
+                          const std::vector<std::string> &argv) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (state_ == State::Closing) return false;
-  if (state_ != State::Idle) return true;
-  queue_.push_back({Op::Start, cwd, shell});
+  if (state_ == State::Closing)
+    return false;
+  if (state_ != State::Idle)
+    return true;
+  queue_.push_back({Op::Start, cwd, shell, argv});
   state_ = State::Starting;
   cv_.notify_one();
   return true;
 }
-bool AsyncTerminal::restart(const fs::path& cwd, const std::string& shell) {
+bool AsyncTerminal::restart(const fs::path &cwd, const std::string &shell,
+                            const std::vector<std::string> &argv) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (state_ == State::Closing) return false;
+  if (state_ == State::Closing)
+    return false;
   if (state_ == State::Starting)
-    return false;  // avoid overlapping start requests
+    return false; // avoid overlapping start requests
   queue_.clear();
   queuedBytes_ = 0;
   output_.clear();
-  queue_.push_back({Op::Start, cwd, shell});
+  queue_.push_back({Op::Start, cwd, shell, argv});
   state_ = State::Starting;
   cv_.notify_one();
   return true;
 }
-bool AsyncTerminal::sendBytes(const std::string& data) {
+bool AsyncTerminal::sendBytes(const std::string &data) {
   std::lock_guard<std::mutex> lock(mutex_);
   if ((state_ != State::Starting && state_ != State::Running) ||
       data.size() > 65536 - queuedBytes_)
@@ -43,7 +48,8 @@ bool AsyncTerminal::sendBytes(const std::string& data) {
 }
 bool AsyncTerminal::resize(int columns, int rows) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (state_ == State::Closing || columns < 1 || rows < 1) return false;
+  if (state_ == State::Closing || columns < 1 || rows < 1)
+    return false;
   columns_ = columns;
   rows_ = rows;
   resizePending_ = true;
@@ -73,7 +79,8 @@ std::string AsyncTerminal::takeOutput(std::size_t limit) {
   return out;
 }
 void AsyncTerminal::append(std::string text) {
-  if (text.empty()) return;
+  if (text.empty())
+    return;
   std::lock_guard<std::mutex> lock(mutex_);
   output_ += text;
   if (output_.size() > 2 * 1024 * 1024)
@@ -92,11 +99,13 @@ void AsyncTerminal::loop() {
         cv_.wait_for(lock, std::chrono::milliseconds(15), [&] {
           return state_ == State::Closing || !queue_.empty() || resizePending_;
         });
-        if (state_ == State::Closing) break;
+        if (state_ == State::Closing)
+          break;
         if (!queue_.empty()) {
           op = std::move(queue_.front());
           queue_.pop_front();
-          if (op.kind == Op::Input) queuedBytes_ -= op.data.size();
+          if (op.kind == Op::Input)
+            queuedBytes_ -= op.data.size();
           hasOp = true;
         }
         cols = columns_;
@@ -106,7 +115,6 @@ void AsyncTerminal::loop() {
       }
       if (hasOp && op.kind == Op::Start) {
         // Old output must not leak into a restarted session.
-        session.stop();
         session.takeOutput();
         {
           std::lock_guard<std::mutex> lock(mutex_);
@@ -114,7 +122,7 @@ void AsyncTerminal::loop() {
         }
         live = false;
         std::string error;
-        const bool ok = session.start(op.cwd, &error, op.data);
+        const bool ok = session.start(op.cwd, &error, op.data, op.argv);
         live = ok;
         {
           std::lock_guard<std::mutex> lock(mutex_);
@@ -133,7 +141,8 @@ void AsyncTerminal::loop() {
         if (session.running() && !session.sendBytes(op.data))
           append("\r\n[Terminal input failed]\r\n");
       }
-      if (resize && session.running()) session.resize(cols, rows);
+      if (resize && session.running())
+        session.resize(cols, rows);
       append(session.takeOutput());
       if (live && !session.running()) {
         live = false;
@@ -141,10 +150,11 @@ void AsyncTerminal::loop() {
         append("\r\n[Process exited: " + std::to_string(session.exitCode()) +
                "]\r\n");
         std::lock_guard<std::mutex> lock(mutex_);
-        if (state_ == State::Running) state_ = State::Idle;
+        if (state_ == State::Running)
+          state_ = State::Idle;
       }
     }
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     append(std::string("\r\n[Terminal worker failed: ") + e.what() + "]\r\n");
   }
   session.stop();
@@ -156,4 +166,4 @@ void AsyncTerminal::loop() {
   }
   finished_ = true;
 }
-}  // namespace dodev
+} // namespace dodev

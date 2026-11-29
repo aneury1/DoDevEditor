@@ -1,20 +1,18 @@
 #include "GitHistory.h"
-
+#include "TerminalSession.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
-
-#include "TerminalSession.h"
 namespace dodev::git {
 namespace {
 // No shell: all arguments are passed literally through the existing bounded
 // process runner.
-std::string run(const std::filesystem::path& cwd, const std::string& exe,
+std::string run(const std::filesystem::path &cwd, const std::string &exe,
                 std::vector<std::string> args,
-                const std::function<bool()>& cancelled) {
+                const std::function<bool()> &cancelled) {
   std::vector<std::string> argv{
       exe.empty() ? "git" : exe, "--no-pager", "-c",
       "color.ui=false",          "-c",         "core.quotePath=true"};
@@ -50,14 +48,14 @@ std::string run(const std::filesystem::path& cwd, const std::string& exe,
                              ":\n" + out);
   return out;
 }
-}  // namespace
-bool validHash(const std::string& s) {
+} // namespace
+bool validHash(const std::string &s) {
   return (s.size() == 40 || s.size() == 64) &&
          s.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
 }
-std::vector<Commit> history(const std::filesystem::path& cwd, int limit,
-                            const std::string& exe,
-                            const std::function<bool()>& cancelled) {
+std::vector<Commit> history(const std::filesystem::path &cwd, int limit,
+                            const std::string &exe,
+                            const std::function<bool()> &cancelled) {
   auto text = run(cwd, exe,
                   {"log", "-n", std::to_string(std::clamp(limit, 1, 1000)),
                    "--format=%H%x1f%cn <%ce>%x1f%cI%x1f%s", "--"},
@@ -66,7 +64,8 @@ std::vector<Commit> history(const std::filesystem::path& cwd, int limit,
   std::istringstream lines(text);
   std::string line;
   while (std::getline(lines, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
     std::array<std::string, 4> f;
     size_t p = 0;
     bool ok = true;
@@ -86,10 +85,11 @@ std::vector<Commit> history(const std::filesystem::path& cwd, int limit,
   }
   return out;
 }
-std::string details(const std::filesystem::path& cwd, const std::string& hash,
-                    bool patch, const std::string& exe,
-                    const std::function<bool()>& cancelled) {
-  if (!validHash(hash)) throw std::runtime_error("Expected a full commit hash");
+std::string details(const std::filesystem::path &cwd, const std::string &hash,
+                    bool patch, const std::string &exe,
+                    const std::function<bool()> &cancelled) {
+  if (!validHash(hash))
+    throw std::runtime_error("Expected a full commit hash");
   auto out =
       run(cwd, exe,
           {"show",
@@ -106,4 +106,4 @@ std::string details(const std::filesystem::path& cwd, const std::string& hash,
                cancelled);
   return out;
 }
-}  // namespace dodev::git
+} // namespace dodev::git

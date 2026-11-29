@@ -1,19 +1,18 @@
 #pragma once
-#include <dodev/sdk/Plugin.h>
-
+#include "Utf8Path.h"
 #include <algorithm>
+#include <dodev/sdk/Plugin.h>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <sstream>
-
-#include "Utf8Path.h"
 using namespace dodev::sdk;
 using dodev::v2::pathFromUtf8;
 using dodev::v2::pathToUtf8;
-inline std::string readFile(const std::string& path) {
+inline std::string readFile(const std::string &path) {
   std::ifstream f(pathFromUtf8(path), std::ios::binary);
-  if (!f) throw std::runtime_error("Cannot read file");
+  if (!f)
+    throw std::runtime_error("Cannot read file");
   std::string s;
   char b[8192];
   while (f.read(b, sizeof b) || f.gcount()) {
@@ -23,12 +22,13 @@ inline std::string readFile(const std::string& path) {
   }
   return s;
 }
-inline void writeFile(const std::string& path, const std::string& text) {
+inline void writeFile(const std::string &path, const std::string &text) {
   if (path.empty() || std::filesystem::exists(pathFromUtf8(path)))
     throw std::runtime_error("Choose a new export filename");
   std::ofstream f(pathFromUtf8(path), std::ios::binary);
   f.write(text.data(), text.size());
-  if (!f) throw std::runtime_error("Export failed");
+  if (!f)
+    throw std::runtime_error("Export failed");
 }
 inline std::string clean(std::string s) {
   std::replace(s.begin(), s.end(), '\0', '?');

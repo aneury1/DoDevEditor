@@ -1,3 +1,7 @@
+# Alpha 8 — Syntax highlighting and Journal filters
+
+See [Alpha 8 documentation](docs/ALPHA8_SYNTAX_JOURNAL.md) for per-language and per-theme syntax styles, the graphical Journal filter editor, SSH password authentication, and validation limits. Rebuild the editor and plugins together.
+
 # Alpha 7 update — Windows installed-first dependency builds
 
 See [Windows build and dependency guide](docs/ALPHA7_WINDOWS_DEPENDENCIES.md) for automatic fallback to pinned GitHub source archives, MSVC and MinGW presets, build scripts and validation scope. All 12 V2 plugins remain included.
@@ -137,3 +141,15 @@ See [Windows build and dependency guide](docs/ALPHA7_WINDOWS_DEPENDENCIES.md).
 installed dependencies first and build missing pinned GitHub sources by default.
 Use `-ForceFetchDependencies` to exercise a clean source build, or
 `-DependencyArchiveDir` to supply original release archives locally.
+
+## Alpha 9
+
+See [Terminal and Workspace changes](docs/ALPHA9_TERMINAL_WORKSPACE.md) for profiles, output export, closable Workspace tabs and the detached launcher.
+
+## Alpha 10 — Permanent Workspace tabs
+
+Files, Search and all loaded plugin Workspace tabs cannot be closed by the user. This supersedes Alpha 9 tab closure. Editor and Output tabs remain closable; hiding/detaching the Workspace pane and plugin unloading still work. See [Alpha 10 notes](docs/ALPHA10_WORKSPACE_TABS.md).
+
+## Alpha 11 — Recent history
+
+File → Recent Files and File → Recent Folders provide separate persistent lists of the last 20 paths. Selecting a folder follows the normal workspace switch and unsaved-document prompts. Each submenu can clear its own history. See [Alpha 11 documentation](docs/ALPHA11_RECENT_HISTORY.md).

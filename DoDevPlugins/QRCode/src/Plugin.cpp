@@ -4,12 +4,12 @@
 class QR final : public Plugin {
   std::string image;
 
- public:
-  void registerSettings(Context& c) override {
+public:
+  void registerSettings(Context &c) override {
     c.setting("encrypt", "Encrypt binary payload (password required)", "bool",
               "false");
   }
-  void registerCommands(Context& c) override {
+  void registerCommands(Context &c) override {
     c.command("qr.open", "QR Code",
               [this](ViewId) { ctx_->open("qr.workspace"); });
     c.command("qr.generate", "Generate QR", [this](ViewId v) {
@@ -30,8 +30,8 @@ class QR final : public Plugin {
       ctx_->open("qr.preview", OpenMode::NewInstance);
     });
   }
-  void registerMenus(Context& c) override { c.menu("Tools", "qr.open"); }
-  void registerWorkspace(Context& c) override {
+  void registerMenus(Context &c) override { c.menu("Tools", "qr.open"); }
+  void registerWorkspace(Context &c) override {
     c.factory("qr.workspace", "QR Code", ViewLocation::Workspace,
               [this](ViewId v) {
                 ctx_->control(v, DODEV2_TEXT_AREA, "text", "Text", "");
@@ -42,7 +42,7 @@ class QR final : public Plugin {
                 ctx_->button(v, "generate", "Generate", "qr.generate");
               });
   }
-  void registerEditor(Context& c) override {
+  void registerEditor(Context &c) override {
     c.factory("qr.preview", "QR Preview", ViewLocation::Editor,
               [this](ViewId v) { ctx_->image(v, "qr", image); });
   }

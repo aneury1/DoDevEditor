@@ -1,9 +1,8 @@
+#include "SerialMonitor.h"
 #include <cstdlib>
 #include <iostream>
 #include <string>
-
-#include "SerialMonitor.h"
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   if (argc != 6) {
     std::cerr << "usage: dodev-serial-reader-helper /dev/ttyDEVICE BAUD "
                  "DATABITS STOPBITS PARITY\n";
@@ -23,6 +22,7 @@ int main(int argc, char** argv) {
   std::string error;
   const int result =
       dodev::serial::CaptureSession::runReaderToStdout(options, &error);
-  if (result && !error.empty()) std::cerr << error << '\n';
+  if (result && !error.empty())
+    std::cerr << error << '\n';
   return result;
 }

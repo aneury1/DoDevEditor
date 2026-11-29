@@ -1,27 +1,25 @@
-#include <wx/dcmemory.h>
-#include <wx/image.h>
-
+#include "WxV2Theme.h"
 #include <iostream>
 #include <memory>
-
-#include "WxV2Theme.h"
+#include <wx/dcmemory.h>
+#include <wx/image.h>
 using namespace dodev::v2;
 class ThemeTestApp : public wxApp {
- public:
+public:
   bool OnInit() override { return true; }
 };
 wxIMPLEMENT_APP_NO_MAIN(ThemeTestApp);
-static wxColour c(const Roles& roles, const char* key) {
+static wxColour c(const Roles &roles, const char *key) {
   return wxColour(wxString::FromUTF8(roles.at(key).c_str()));
 }
-static bool pixel(wxBitmap& bitmap, const wxColour& expected) {
+static bool pixel(wxBitmap &bitmap, const wxColour &expected) {
   auto image = bitmap.ConvertToImage();
   return image.IsOk() && image.GetRed(12, 12) == expected.Red() &&
          image.GetGreen(12, 12) == expected.Green() &&
          image.GetBlue(12, 12) == expected.Blue();
 }
-static bool painted(wxAuiDockArt& art, wxWindow* window,
-                    const wxColour& expected, bool sash = false) {
+static bool painted(wxAuiDockArt &art, wxWindow *window,
+                    const wxColour &expected, bool sash = false) {
   wxBitmap bitmap(32, 32, 24);
   {
     wxMemoryDC dc(bitmap);
@@ -35,8 +33,8 @@ static bool painted(wxAuiDockArt& art, wxWindow* window,
   }
   return pixel(bitmap, expected);
 }
-static bool tabPainted(wxAuiTabArt& art, wxWindow* window,
-                       const wxColour& expected) {
+static bool tabPainted(wxAuiTabArt &art, wxWindow *window,
+                       const wxColour &expected) {
   wxBitmap bitmap(32, 32, 24);
   {
     wxMemoryDC dc(bitmap);
@@ -48,11 +46,11 @@ static bool tabPainted(wxAuiTabArt& art, wxWindow* window,
   return pixel(bitmap, expected);
 }
 static int verify() {
-  auto* frame = new wxFrame(nullptr, wxID_ANY, "Theme test", wxDefaultPosition,
+  auto *frame = new wxFrame(nullptr, wxID_ANY, "Theme test", wxDefaultPosition,
                             wxSize(640, 480));
-  auto* workspace = new V2Tabs(frame);
-  auto* output = new V2Tabs(frame);
-  auto* editor = new V2Tabs(frame);
+  auto *workspace = new V2Tabs(frame, false, true);
+  auto *output = new V2Tabs(frame);
+  auto *editor = new V2Tabs(frame);
   wxAuiManager mgr(frame);
   mgr.AddPane(
       workspace,
@@ -62,8 +60,18 @@ static int verify() {
       wxAuiPaneInfo().Name("output").Bottom().BestSize(300, 120).Floatable());
   mgr.AddPane(editor, wxAuiPaneInfo().Name("editor").CenterPane());
   mgr.Update();
+  const long closeFlags = wxAUI_NB_CLOSE_BUTTON | wxAUI_NB_CLOSE_ON_ACTIVE_TAB |
+                          wxAUI_NB_CLOSE_ON_ALL_TABS |
+                          wxAUI_NB_MIDDLE_CLICK_CLOSE;
   int result = 0;
-  for (auto& palette : palettes) {
+  if ((workspace->GetWindowStyleFlag() & closeFlags) ||
+      !(workspace->GetWindowStyleFlag() & wxAUI_NB_TAB_MOVE) ||
+      !(editor->GetWindowStyleFlag() & wxAUI_NB_CLOSE_ON_ALL_TABS) ||
+      !(output->GetWindowStyleFlag() & wxAUI_NB_CLOSE_ON_ALL_TABS))
+    result = 8;
+  for (auto &palette : palettes) {
+    if (result)
+      break;
     auto roles = makeRoles(palette);
     auto panel = c(roles, "panel.background"),
          active = c(roles, "tab.active.background"),
@@ -84,16 +92,16 @@ static int verify() {
     }
     std::unique_ptr<wxAuiDockArt> floatingArt(mgr.GetArtProvider()->Clone());
     floatingArt->UpdateColoursFromSystem();
-    if (!dynamic_cast<V2DockArt*>(floatingArt.get()) ||
+    if (!dynamic_cast<V2DockArt *>(floatingArt.get()) ||
         !painted(*floatingArt, frame, window)) {
       result = 3;
       break;
     }
-    for (auto* book : {workspace, output, editor}) {
+    for (auto *book : {workspace, output, editor}) {
       book->applyPalette(palette.name, panel, active, text, control, accent);
-      auto* art = book->GetAuiManager().GetArtProvider();
+      auto *art = book->GetAuiManager().GetArtProvider();
       art->UpdateColoursFromSystem();
-      if (!dynamic_cast<V2DockArt*>(art) || !painted(*art, book, panel) ||
+      if (!dynamic_cast<V2DockArt *>(art) || !painted(*art, book, panel) ||
           !painted(*art, book, control, true) ||
           !tabPainted(*book->GetArtProvider(), book, panel)) {
         result = 4;
@@ -105,19 +113,20 @@ static int verify() {
         break;
       }
     }
-    if (result) break;
+    if (result)
+      break;
   }
   if (!result) {
     // Exercise an actual detached notebook and its independently owned manager.
     frame->Show();
     mgr.GetPane("workspace").Float().FloatingSize(280, 300).Show();
     mgr.Update();
-    auto& pane = mgr.GetPane("workspace");
-    auto* floating = pane.frame;
-    auto* floatingManager =
+    auto &pane = mgr.GetPane("workspace");
+    auto *floating = pane.frame;
+    auto *floatingManager =
         floating ? wxAuiManager::GetManager(floating) : nullptr;
     if (!floatingManager || floatingManager->GetManagedWindow() != floating ||
-        !dynamic_cast<V2DockArt*>(floatingManager->GetArtProvider()))
+        !dynamic_cast<V2DockArt *>(floatingManager->GetArtProvider()))
       result = 6;
     else {
       auto roles = makeRoles(palettes[0]);
@@ -135,8 +144,9 @@ static int verify() {
   delete frame;
   return result;
 }
-int main(int argc, char** argv) {
-  if (!wxEntryStart(argc, argv)) return 1;
+int main(int argc, char **argv) {
+  if (!wxEntryStart(argc, argv))
+    return 1;
   if (!wxTheApp->CallOnInit()) {
     wxEntryCleanup();
     return 1;
@@ -144,6 +154,7 @@ int main(int argc, char** argv) {
   int result = verify();
   wxTheApp->OnExit();
   wxEntryCleanup();
-  if (result) std::cerr << "Native theme regression failed: " << result << '\n';
+  if (result)
+    std::cerr << "Native theme regression failed: " << result << '\n';
   return result;
 }

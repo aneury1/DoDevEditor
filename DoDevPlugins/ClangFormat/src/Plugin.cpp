@@ -10,11 +10,12 @@ class Clang final : public Plugin {
     auto x =
         clangformat::format(ctx_->getSetting("executable"),
                             ctx_->getSetting("style"), pathFromUtf8(p), s, 10);
-    if (x != s) ctx_->replaceDocument(x);
+    if (x != s)
+      ctx_->replaceDocument(x);
   }
 
- public:
-  void registerSettings(Context& c) override {
+public:
+  void registerSettings(Context &c) override {
     c.setting("autoFormat", "Autoformat on save", "bool", "false");
     c.setting("executable", "clang-format executable", "string",
               "clang-format");
@@ -22,17 +23,18 @@ class Clang final : public Plugin {
     c.setting("extensions", "File extensions", "string",
               ".c,.cpp,.h,.hpp,.cc,.cxx,.java,.js,.ts,.json");
   }
-  void registerCommands(Context& c) override {
+  void registerCommands(Context &c) override {
     c.command("clang.format", "Format Document with Clang",
               [this](ViewId) { format(); });
   }
-  void registerMenus(Context& c) override {
+  void registerMenus(Context &c) override {
     c.menu("Edit", "clang.format");
     c.menu("Editor.Context", "clang.format");
   }
-  void registerEvents(Context& c) override {
+  void registerEvents(Context &c) override {
     c.subscribe("document.saving", [this](auto, auto) {
-      if (ctx_->getSetting("autoFormat") == "true") format();
+      if (ctx_->getSetting("autoFormat") == "true")
+        format();
     });
   }
 };

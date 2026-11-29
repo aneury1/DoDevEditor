@@ -1,3 +1,5 @@
+#include "SourceSymbols.h"
+#include "dodev/settings/Json.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -8,19 +10,15 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-#include "SourceSymbols.h"
-#include "dodev/settings/Json.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <cerrno>
+#include <csignal>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-#include <cerrno>
-#include <csignal>
 #endif
 
 namespace dodev::symbols {
@@ -29,19 +27,19 @@ namespace {
 namespace fs = std::filesystem;
 constexpr std::size_t kMaxInput = 4u * 1024u * 1024u;
 constexpr std::uintmax_t kMaxAst = 16u * 1024u * 1024u;
-const Json* member(const Json& node, const char* key) {
+const Json *member(const Json &node, const char *key) {
   return node.isObject() ? node.find(key) : nullptr;
 }
-std::string field(const Json& node, const char* key) {
+std::string field(const Json &node, const char *key) {
   auto v = member(node, key);
   return v ? v->string() : "";
 }
-int number(const Json& node, const char* key, int fallback = -1) {
+int number(const Json &node, const char *key, int fallback = -1) {
   auto v = member(node, key);
   return v ? v->integer(fallback) : fallback;
 }
 std::string lower(std::string v) {
-  for (char& ch : v)
+  for (char &ch : v)
     ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
   return v;
 }
@@ -52,47 +50,60 @@ bool cFamily(std::string_view path) {
          ext == ".hxx" || ext == ".ipp" || ext == ".inl" || ext == ".m" ||
          ext == ".mm";
 }
-std::string kindFromAst(const std::string& ast) {
-  if (ast == "NamespaceDecl") return "namespace";
+std::string kindFromAst(const std::string &ast) {
+  if (ast == "NamespaceDecl")
+    return "namespace";
   if (ast == "CXXRecordDecl" || ast == "RecordDecl" ||
       ast == "ClassTemplateDecl" || ast == "ClassTemplateSpecializationDecl")
     return "class";
-  if (ast == "EnumDecl") return "enum";
-  if (ast == "EnumConstantDecl") return "enumerator";
-  if (ast == "FunctionDecl" || ast == "FunctionTemplateDecl") return "function";
+  if (ast == "EnumDecl")
+    return "enum";
+  if (ast == "EnumConstantDecl")
+    return "enumerator";
+  if (ast == "FunctionDecl" || ast == "FunctionTemplateDecl")
+    return "function";
   if (ast == "CXXMethodDecl" || ast == "CXXConstructorDecl" ||
       ast == "CXXDestructorDecl" || ast == "CXXConversionDecl")
     return "method";
-  if (ast == "FieldDecl") return "field";
-  if (ast == "VarDecl") return "variable";
+  if (ast == "FieldDecl")
+    return "field";
+  if (ast == "VarDecl")
+    return "variable";
   if (ast == "TypedefDecl" || ast == "TypeAliasDecl" ||
       ast == "TypeAliasTemplateDecl")
     return "type";
-  if (ast == "ConceptDecl") return "concept";
+  if (ast == "ConceptDecl")
+    return "concept";
   return {};
 }
 // Extract direct call sites from the existing AST, without a second compiler
 // run.
-std::string directCallee(const Json& node) {
+std::string directCallee(const Json &node) {
   auto kind = field(node, "kind");
   if (kind == "DeclRefExpr") {
-    const auto& ref = node["referencedDecl"];
+    const auto &ref = node["referencedDecl"];
     auto k = field(ref, "kind");
-    if (k == "FunctionDecl" || k == "CXXMethodDecl") return field(ref, "name");
+    if (k == "FunctionDecl" || k == "CXXMethodDecl")
+      return field(ref, "name");
   }
-  if (kind == "MemberExpr") return field(node, "name");
-  const auto& children = node["inner"].asArray();
-  if (children.size() == 1) return directCallee(children.front());
+  if (kind == "MemberExpr")
+    return field(node, "name");
+  const auto &children = node["inner"].asArray();
+  if (children.size() == 1)
+    return directCallee(children.front());
   return {};
 }
-void scanCalls(const Json& node, std::string_view source,
-               std::vector<Call>& calls, bool main, std::string caller = {},
+void scanCalls(const Json &node, std::string_view source,
+               std::vector<Call> &calls, bool main, std::string caller = {},
                size_t callerLine = 0, int depth = 0) {
-  if (depth > 120 || calls.size() >= 50000 || !node.isObject()) return;
-  const auto& loc = node["loc"];
+  if (depth > 120 || calls.size() >= 50000 || !node.isObject())
+    return;
+  const auto &loc = node["loc"];
   auto file = field(loc, "file");
-  if (!file.empty()) main = file == "<stdin>" || file == "-";
-  if (member(loc, "includedFrom")) main = false;
+  if (!file.empty())
+    main = file == "<stdin>" || file == "-";
+  if (member(loc, "includedFrom"))
+    main = false;
   auto kind = field(node, "kind");
   auto sk = kindFromAst(kind);
   auto lineAt = [&](int offset) -> size_t {
@@ -104,7 +115,7 @@ void scanCalls(const Json& node, std::string_view source,
     caller = main ? field(node, "name") : "";
     callerLine = lineAt(number(loc, "offset"));
   }
-  const auto& children = node["inner"].asArray();
+  const auto &children = node["inner"].asArray();
   if (main && !caller.empty() && callerLine &&
       (kind == "CallExpr" || kind == "CXXMemberCallExpr" ||
        kind == "CXXOperatorCallExpr") &&
@@ -115,21 +126,24 @@ void scanCalls(const Json& node, std::string_view source,
       calls.push_back({caller, callee.empty() ? "<indirect call>" : callee,
                        callerLine, line});
   }
-  for (const auto& child : children)
+  for (const auto &child : children)
     scanCalls(child, source, calls, main, caller, callerLine, depth + 1);
 }
-void scanTree(const Json& node, std::string_view source,
-              std::vector<Symbol>& result, std::set<std::string>& seen,
+void scanTree(const Json &node, std::string_view source,
+              std::vector<Symbol> &result, std::set<std::string> &seen,
               bool inheritedMain, int depth = 0) {
-  if (depth > 120 || !node.isObject() || result.size() >= 15000) return;
-  const auto* loc = member(node, "loc");
+  if (depth > 120 || !node.isObject() || result.size() >= 15000)
+    return;
+  const auto *loc = member(node, "loc");
   bool inMain = inheritedMain;
   if (loc && loc->isObject()) {
     const auto filename = field(*loc, "file");
-    if (!filename.empty()) inMain = (filename == "<stdin>" || filename == "-");
+    if (!filename.empty())
+      inMain = (filename == "<stdin>" || filename == "-");
     // Included headers often record this instead of a file. Do not publish
     // declarations from other files even when their offsets coincide.
-    if (member(*loc, "includedFrom")) inMain = false;
+    if (member(*loc, "includedFrom"))
+      inMain = false;
   }
   const auto astKind = field(node, "kind");
   const auto kind = kindFromAst(astKind);
@@ -147,13 +161,13 @@ void scanTree(const Json& node, std::string_view source,
     const std::size_t column =
         o - (last == std::string_view::npos ? 0 : last + 1) + 1;
     std::size_t start = o, end = std::min(source.size(), o + name.size());
-    if (const auto* range = member(node, "range")) {
-      if (const auto* begin = member(*range, "begin")) {
+    if (const auto *range = member(node, "range")) {
+      if (const auto *begin = member(*range, "begin")) {
         const int b = number(*begin, "offset");
         if (b >= 0 && static_cast<std::size_t>(b) <= o)
           start = static_cast<std::size_t>(b);
       }
-      if (const auto* finish = member(*range, "end")) {
+      if (const auto *finish = member(*range, "end")) {
         const int e = number(*finish, "offset");
         const int len = number(*finish, "tokLen", 1);
         if (e >= 0 && static_cast<std::size_t>(e) < source.size())
@@ -164,15 +178,16 @@ void scanTree(const Json& node, std::string_view source,
     }
     std::string signature(source.substr(
         start, std::min<std::size_t>(end > start ? end - start : 0, 280)));
-    for (char& ch : signature)
-      if (ch == '\n' || ch == '\t' || ch == '\r') ch = ' ';
+    for (char &ch : signature)
+      if (ch == '\n' || ch == '\t' || ch == '\r')
+        ch = ' ';
     const auto key = std::to_string(o) + ":" + name;
     if (seen.insert(key).second)
       result.push_back({kind, name, signature, line, column});
   }
-  const auto* children = member(node, "inner");
+  const auto *children = member(node, "inner");
   if (children && children->isArray())
-    for (const auto& child : children->asArray())
+    for (const auto &child : children->asArray())
       scanTree(child, source, result, seen, inMain, depth + 1);
 }
 
@@ -180,27 +195,29 @@ void scanTree(const Json& node, std::string_view source,
 struct TempFiles {
   std::string input, output, err;
   ~TempFiles() {
-    for (const auto& p : {input, output, err})
-      if (!p.empty()) ::unlink(p.c_str());
+    for (const auto &p : {input, output, err})
+      if (!p.empty())
+        ::unlink(p.c_str());
   }
 };
-bool tempFile(std::string& out) {
+bool tempFile(std::string &out) {
   std::string pattern =
       (fs::temp_directory_path() / "dodev-symbols-XXXXXX").string();
   std::vector<char> buf(pattern.begin(), pattern.end());
   buf.push_back('\0');
   const int fd = mkstemp(buf.data());
-  if (fd < 0) return false;
+  if (fd < 0)
+    return false;
   out = buf.data();
   close(fd);
   return true;
 }
-bool writeBuffer(const std::string& path, std::string_view data) {
+bool writeBuffer(const std::string &path, std::string_view data) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out.write(data.data(), static_cast<std::streamsize>(data.size()));
   return static_cast<bool>(out);
 }
-std::string readLimited(const std::string& path, std::size_t bytes) {
+std::string readLimited(const std::string &path, std::size_t bytes) {
   std::ifstream input(path, std::ios::binary);
   std::string out;
   out.resize(bytes);
@@ -208,31 +225,36 @@ std::string readLimited(const std::string& path, std::size_t bytes) {
   out.resize(static_cast<std::size_t>(input.gcount()));
   return out;
 }
-std::string findExecutable(const std::string& explicitPath) {
-  if (!explicitPath.empty()) return explicitPath;
-  if (const char* overrideTool = std::getenv("DODEV_CLANG_EXECUTABLE")) {
-    if (*overrideTool) return overrideTool;
+std::string findExecutable(const std::string &explicitPath) {
+  if (!explicitPath.empty())
+    return explicitPath;
+  if (const char *overrideTool = std::getenv("DODEV_CLANG_EXECUTABLE")) {
+    if (*overrideTool)
+      return overrideTool;
   }
-  const char* path = std::getenv("PATH");
-  if (!path) return "clang++";
+  const char *path = std::getenv("PATH");
+  if (!path)
+    return "clang++";
   std::string directories(path);
-  for (const char* candidate : {"clang++", "clang"}) {
+  for (const char *candidate : {"clang++", "clang"}) {
     std::size_t start = 0;
     while (start <= directories.size()) {
       const auto end = directories.find(':', start);
       const std::string dir = directories.substr(
           start, end == std::string::npos ? std::string::npos : end - start);
       const fs::path tool = fs::path(dir.empty() ? "." : dir) / candidate;
-      if (access(tool.c_str(), X_OK) == 0) return tool.string();
-      if (end == std::string::npos) break;
+      if (access(tool.c_str(), X_OK) == 0)
+        return tool.string();
+      if (end == std::string::npos)
+        break;
       start = end + 1;
     }
   }
   return "clang++";
 }
-bool runClang(const std::string& path, std::string_view source,
-              const Options& options, std::string& ast,
-              std::string& diagnostic) {
+bool runClang(const std::string &path, std::string_view source,
+              const Options &options, std::string &ast,
+              std::string &diagnostic) {
   TempFiles tmp;
   if (!tempFile(tmp.input) || !tempFile(tmp.output) || !tempFile(tmp.err)) {
     diagnostic = "cannot create temporary Clang streams";
@@ -244,8 +266,8 @@ bool runClang(const std::string& path, std::string_view source,
   }
   const std::string tool = findExecutable(options.clangExecutable);
   const auto extension = lower(fs::u8path(path).extension().string());
-  const char* language = (extension == ".c" || extension == ".h") ? "c" : "c++";
-  const char* standard =
+  const char *language = (extension == ".c" || extension == ".h") ? "c" : "c++";
+  const char *standard =
       (*language == 'c' && language[1] == '\0') ? "-std=c11" : "-std=c++17";
   const std::string parent = fs::path(path).has_parent_path()
                                  ? fs::path(path).parent_path().string()
@@ -259,7 +281,8 @@ bool runClang(const std::string& path, std::string_view source,
     const int in = open(tmp.input.c_str(), O_RDONLY),
               out = open(tmp.output.c_str(), O_WRONLY | O_TRUNC),
               err = open(tmp.err.c_str(), O_WRONLY | O_TRUNC);
-    if (in < 0 || out < 0 || err < 0) _exit(126);
+    if (in < 0 || out < 0 || err < 0)
+      _exit(126);
     dup2(in, STDIN_FILENO);
     dup2(out, STDOUT_FILENO);
     dup2(err, STDERR_FILENO);
@@ -267,7 +290,7 @@ bool runClang(const std::string& path, std::string_view source,
     close(out);
     close(err);
     const std::string include = "-I" + parent;
-    const char* argv[] = {tool.c_str(),
+    const char *argv[] = {tool.c_str(),
                           "-x",
                           language,
                           standard,
@@ -280,7 +303,7 @@ bool runClang(const std::string& path, std::string_view source,
                           include.c_str(),
                           "-",
                           nullptr};
-    execvp(tool.c_str(), const_cast<char* const*>(argv));
+    execvp(tool.c_str(), const_cast<char *const *>(argv));
     _exit(127);
   }
   int status = 0;
@@ -293,7 +316,8 @@ bool runClang(const std::string& path, std::string_view source,
       completed = true;
       break;
     }
-    if (waited < 0) break;
+    if (waited < 0)
+      break;
     std::error_code ec;
     if (fs::file_size(tmp.output, ec) > kMaxAst && !ec) {
       oversize = true;
@@ -315,7 +339,8 @@ bool runClang(const std::string& path, std::string_view source,
     diagnostic = WIFEXITED(status) && WEXITSTATUS(status) == 127
                      ? "Clang executable not found"
                      : "Clang could not parse the document";
-    if (!error.empty()) diagnostic += " (" + error.substr(0, 200) + ")";
+    if (!error.empty())
+      diagnostic += " (" + error.substr(0, 200) + ")";
     return false;
   }
   std::error_code ec;
@@ -332,16 +357,16 @@ bool runClang(const std::string& path, std::string_view source,
   return true;
 }
 #else
-bool runClang(const std::string&, std::string_view, const Options&,
-              std::string&, std::string& diagnostic) {
+bool runClang(const std::string &, std::string_view, const Options &,
+              std::string &, std::string &diagnostic) {
   diagnostic = "Clang subprocess integration is not yet available on Windows";
   return false;
 }
 #endif
-}  // namespace
+} // namespace
 
 static Result extractAll(std::string_view path, std::string_view contents,
-                         const Options& options) {
+                         const Options &options) {
   if (options.mode == ParserMode::RegexOnly || !cFamily(path)) {
     auto result = extractRegex(path, contents);
     result.parser = "Regex";
@@ -368,11 +393,11 @@ static Result extractAll(std::string_view path, std::string_view contents,
         // macros/includes.
         const auto extra = extractRegex(path, contents);
         scanCalls(tree, contents, result.calls, true);
-        for (const auto& s : extra.rows)
+        for (const auto &s : extra.rows)
           if (s.kind == "macro" || s.kind == "include")
             result.rows.push_back(s);
         std::stable_sort(result.rows.begin(), result.rows.end(),
-                         [](const Symbol& a, const Symbol& b) {
+                         [](const Symbol &a, const Symbol &b) {
                            return a.line == b.line ? a.column < b.column
                                                    : a.line < b.line;
                          });
@@ -394,7 +419,8 @@ static Result extractAll(std::string_view path, std::string_view contents,
   return result;
 }
 bool capturesKind(std::string_view kinds, std::string_view kind) {
-  if (kinds.find_first_not_of(" \t\r\n") == std::string_view::npos) return true;
+  if (kinds.find_first_not_of(" \t\r\n") == std::string_view::npos)
+    return true;
   while (!kinds.empty()) {
     auto comma = kinds.find(',');
     auto token = kinds.substr(0, comma);
@@ -404,16 +430,17 @@ bool capturesKind(std::string_view kinds, std::string_view kind) {
         (token.substr(first, last - first + 1) == kind ||
          token.substr(first, last - first + 1) == "*"))
       return true;
-    if (comma == std::string_view::npos) break;
+    if (comma == std::string_view::npos)
+      break;
     kinds.remove_prefix(comma + 1);
   }
   return false;
 }
 Result extract(std::string_view path, std::string_view contents,
-               const Options& options) {
+               const Options &options) {
   auto result = extractAll(path, contents, options);
   result.rows.erase(std::remove_if(result.rows.begin(), result.rows.end(),
-                                   [&](const Symbol& row) {
+                                   [&](const Symbol &row) {
                                      return !capturesKind(options.captureKinds,
                                                           row.kind);
                                    }),
@@ -421,4 +448,4 @@ Result extract(std::string_view path, std::string_view contents,
   return result;
 }
 
-}  // namespace dodev::symbols
+} // namespace dodev::symbols

@@ -1,23 +1,22 @@
 #pragma once
-#include <dodev/themes/ThemeContrast.h>
-
 #include <array>
 #include <cstdio>
+#include <dodev/themes/ThemeContrast.h>
 #include <map>
 #include <string>
 #include <vector>
 namespace dodev::v2 {
 struct Palette {
-  const char* name;
-  const char* window;
-  const char* panel;
-  const char* input;
-  const char* control;
-  const char* text;
-  const char* accent;
-  const char* keyword;
-  const char* string;
-  const char* comment;
+  const char *name;
+  const char *window;
+  const char *panel;
+  const char *input;
+  const char *control;
+  const char *text;
+  const char *accent;
+  const char *keyword;
+  const char *string;
+  const char *comment;
 };
 inline constexpr Palette palettes[] = {
     {"Midnight", "#0C1020", "#131B2E", "#0F1930", "#202D46", "#E7F0FF",
@@ -84,7 +83,7 @@ inline std::string hex(theme::RGB c) {
                 unsigned(c.b));
   return s;
 }
-inline Roles makeRoles(const Palette& p) {
+inline Roles makeRoles(const Palette &p) {
   using namespace dodev::theme;
   auto window = parse(p.window, {0, 0, 0});
   auto panel = parse(p.panel, window);
@@ -94,7 +93,7 @@ inline Roles makeRoles(const Palette& p) {
   auto accent = parse(p.accent, window);
   auto selected = mix(input, accent, 0.3);
   Roles roles;
-  auto pair = [&](const std::string& n, RGB b) {
+  auto pair = [&](const std::string &n, RGB b) {
     roles[n + ".background"] = hex(b);
     roles[n + ".foreground"] = hex(readable(text, b));
   };
@@ -117,4 +116,4 @@ inline Roles makeRoles(const Palette& p) {
   roles["syntax.comment"] = hex(readable(parse(p.comment, input), input));
   return roles;
 }
-}  // namespace dodev::v2
+} // namespace dodev::v2

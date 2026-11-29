@@ -1,18 +1,17 @@
-#include <chrono>
-#include <thread>
-
 #include "Common.h"
 #include "TerminalSession.h"
+#include <chrono>
+#include <thread>
 class Docker final : public Plugin {
   static std::string collect(std::vector<std::string> args,
-                             const std::string& exe, const std::string& cwd,
-                             const std::function<bool()>& cancelled = {}) {
+                             const std::string &exe, const std::string &cwd,
+                             const std::function<bool()> &cancelled = {}) {
     args.insert(args.begin(), exe);
     dodev::TerminalSession p;
     std::string e, out;
-    if (!p.start(
-            cwd.empty() ? std::filesystem::current_path() : pathFromUtf8(cwd),
-            &e, exe, args))
+    if (!p.start(cwd.empty() ? std::filesystem::current_path()
+                             : pathFromUtf8(cwd),
+                 &e, exe, args))
       throw std::runtime_error(e);
     auto end = std::chrono::steady_clock::now() + std::chrono::seconds(15);
     while (p.running()) {
@@ -47,7 +46,7 @@ class Docker final : public Plugin {
           return collect(args, exe, cwd, [t] { return t.cancelled(); });
         },
         [this, v](std::optional<std::string> result, bool cancelled,
-                  const std::string& e) {
+                  const std::string &e) {
           ctx_->setValue(v, "result",
                          cancelled ? "Cancelled"
                          : result  ? *result
@@ -55,11 +54,11 @@ class Docker final : public Plugin {
         });
   }
 
- public:
-  void registerSettings(Context& c) override {
+public:
+  void registerSettings(Context &c) override {
     c.setting("executable", "Docker executable", "string", "docker");
   }
-  void registerCommands(Context& c) override {
+  void registerCommands(Context &c) override {
     c.command("docker.cancel", "Cancel Docker query",
               [this](ViewId v) { ctx_->cancelJobs(v); });
     c.command("docker.open", "Docker Manager",
@@ -75,8 +74,8 @@ class Docker final : public Plugin {
       exec({"logs", "--tail", "200", "--", ctx_->value(v, "resource")});
     });
   }
-  void registerMenus(Context& c) override { c.menu("Tools", "docker.open"); }
-  void registerWorkspace(Context& c) override {
+  void registerMenus(Context &c) override { c.menu("Tools", "docker.open"); }
+  void registerWorkspace(Context &c) override {
     c.factory("docker.workspace", "Docker Manager", ViewLocation::Workspace,
               [this](ViewId v) {
                 ctx_->button(v, "ps", "Containers", "docker.ps");
@@ -86,7 +85,7 @@ class Docker final : public Plugin {
                 ctx_->button(v, "logs", "Logs", "docker.logs");
               });
   }
-  void registerOutput(Context& c) override {
+  void registerOutput(Context &c) override {
     c.factory("docker.output", "Docker Output", ViewLocation::Output,
               [this](ViewId v) {
                 ctx_->button(v, "cancel", "Cancel query", "docker.cancel");

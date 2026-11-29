@@ -1,15 +1,16 @@
 #include <dodev/v2/WorkspaceFiles.h>
-
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 namespace fs = std::filesystem;
 using namespace dodev::v2;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
-int main(int argc, char** argv) {
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
+int main(int argc, char **argv) {
   try {
-    if (argc != 2) return 2;
+    if (argc != 2)
+      return 2;
     fs::path base = argv[1], root = base / "project",
              outside = base / "project-other";
     fs::remove_all(base);
@@ -31,7 +32,7 @@ int main(int argc, char** argv) {
     CHECK(sub.size() == 1 && sub[0].path.filename() == "main.cpp");
     fs::remove_all(base);
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

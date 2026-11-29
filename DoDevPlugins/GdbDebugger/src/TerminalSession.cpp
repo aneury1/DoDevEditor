@@ -1,22 +1,19 @@
 #include "TerminalSession.h"
-
+#include "Utf8Path.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <exception>
 #include <utility>
 
-#include "Utf8Path.h"
-
 #ifndef _WIN32
+#include <csignal>
 #include <fcntl.h>
 #include <poll.h>
 #include <pty.h>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-#include <csignal>
 #else
 #include <vector>
 #endif
@@ -24,14 +21,14 @@
 namespace dodev {
 
 TerminalSession::~TerminalSession() { stop(); }
-const char* TerminalSession::backend() noexcept {
+const char *TerminalSession::backend() noexcept {
 #ifdef _WIN32
   return "Windows ConPTY";
 #else
   return "POSIX PTY";
 #endif
 }
-void TerminalSession::append(const char* bytes, std::size_t size) {
+void TerminalSession::append(const char *bytes, std::size_t size) {
   std::lock_guard<std::mutex> lk(output_mutex_);
   output_.append(bytes, size);
   // Limit memory even if GUI stops pumping for a moment.
@@ -46,18 +43,20 @@ std::string TerminalSession::takeOutput() {
 }
 
 #ifndef _WIN32
-bool TerminalSession::start(const fs::path& cwd, std::string* error,
-                            const std::string& shell,
-                            const std::vector<std::string>& argv) {
+bool TerminalSession::start(const fs::path &cwd, std::string *error,
+                            const std::string &shell,
+                            const std::vector<std::string> &argv) {
   stop();
   if (!argv.empty()) {
     if (argv.front().empty()) {
-      if (error) *error = "Empty executable";
+      if (error)
+        *error = "Empty executable";
       return false;
     }
-    for (const auto& a : argv)
+    for (const auto &a : argv)
       if (a.find('\0') != std::string::npos) {
-        if (error) *error = "NUL in process argument";
+        if (error)
+          *error = "NUL in process argument";
         return false;
       }
   }
@@ -70,17 +69,20 @@ bool TerminalSession::start(const fs::path& cwd, std::string* error,
   struct winsize ws{};
   ws.ws_row = 30;
   ws.ws_col = 120;
-  std::vector<char*> nativeArgs;
-  for (const auto& a : argv) nativeArgs.push_back(const_cast<char*>(a.c_str()));
+  std::vector<char *> nativeArgs;
+  for (const auto &a : argv)
+    nativeArgs.push_back(const_cast<char *>(a.c_str()));
   nativeArgs.push_back(nullptr);
   const pid_t child = forkpty(&pty_, nullptr, nullptr, &ws);
   if (child < 0) {
-    if (error) *error = std::string("forkpty: ") + std::strerror(errno);
+    if (error)
+      *error = std::string("forkpty: ") + std::strerror(errno);
     pty_ = -1;
     return false;
   }
   if (child == 0) {
-    if (!cwd.empty() && chdir(cwd.c_str()) != 0) _exit(126);
+    if (!cwd.empty() && chdir(cwd.c_str()) != 0)
+      _exit(126);
     setenv("TERM", "xterm", 1);
     if (!argv.empty()) {
       execvp(nativeArgs.front(), nativeArgs.data());
@@ -89,21 +91,23 @@ bool TerminalSession::start(const fs::path& cwd, std::string* error,
       (void)write(STDERR_FILENO, msg, sizeof(msg) - 1);
       _exit(127);
     }
-    const char* preferred = getenv("SHELL");
+    const char *preferred = getenv("SHELL");
     // A selectable profile; otherwise use the user's login shell.
     const std::string program =
         shell.empty() ? (preferred && *preferred ? preferred : "/bin/sh")
                       : shell;
-    execlp(program.c_str(), program.c_str(), "-i", static_cast<char*>(nullptr));
-    execl("/bin/sh", "sh", "-i", static_cast<char*>(nullptr));
+    execlp(program.c_str(), program.c_str(), "-i",
+           static_cast<char *>(nullptr));
+    execl("/bin/sh", "sh", "-i", static_cast<char *>(nullptr));
     _exit(127);
   }
   pid_ = child;
   running_ = true;
   try {
     reader_ = std::thread(&TerminalSession::readerLoop, this);
-  } catch (const std::exception& e) {
-    if (error) *error = e.what();
+  } catch (const std::exception &e) {
+    if (error)
+      *error = e.what();
     kill(-pid_, SIGKILL);
     kill(pid_, SIGKILL);
     int status = 0;
@@ -123,11 +127,14 @@ void TerminalSession::readerLoop() {
     struct pollfd pf{pty_, POLLIN, 0};
     const int pol = poll(&pf, 1, 120);
     if (pol < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       break;
     }
-    if (pol == 0) continue;
-    if (!(pf.revents & (POLLIN | POLLHUP | POLLERR))) continue;
+    if (pol == 0)
+      continue;
+    if (!(pf.revents & (POLLIN | POLLHUP | POLLERR)))
+      continue;
     const ssize_t n = read(pty_, buf, sizeof(buf));
     if (n > 0)
       append(buf, static_cast<std::size_t>(n));
@@ -136,7 +143,7 @@ void TerminalSession::readerLoop() {
     else if (n < 0 && errno == EAGAIN)
       continue;
     else
-      break;  // EIO from a closed PTY is normal after shell exit.
+      break; // EIO from a closed PTY is normal after shell exit.
   }
   int status = 0;
   pid_t result;
@@ -151,11 +158,12 @@ void TerminalSession::readerLoop() {
   }
   running_ = false;
 }
-bool TerminalSession::sendLine(const std::string& line) {
+bool TerminalSession::sendLine(const std::string &line) {
   return sendBytes(line + "\n");
 }
-bool TerminalSession::sendBytes(const std::string& data) {
-  if (!running_ || pty_ < 0) return false;
+bool TerminalSession::sendBytes(const std::string &data) {
+  if (!running_ || pty_ < 0)
+    return false;
   std::size_t sent = 0;
   while (sent < data.size()) {
     const ssize_t n = write(pty_, data.data() + sent, data.size() - sent);
@@ -170,7 +178,8 @@ bool TerminalSession::sendBytes(const std::string& data) {
 }
 bool TerminalSession::interrupt() { return sendBytes("\x03"); }
 bool TerminalSession::resize(int columns, int rows) {
-  if (pty_ < 0 || columns < 1 || rows < 1) return false;
+  if (pty_ < 0 || columns < 1 || rows < 1)
+    return false;
   struct winsize ws{};
   ws.ws_col = static_cast<unsigned short>(columns);
   ws.ws_row = static_cast<unsigned short>(rows);
@@ -184,7 +193,8 @@ void TerminalSession::stop() {
     kill(-pid_, SIGKILL);
     kill(pid_, SIGKILL);
   }
-  if (reader_.joinable()) reader_.join();
+  if (reader_.joinable())
+    reader_.join();
   if (pty_ >= 0) {
     close(pty_);
     pty_ = -1;
@@ -194,8 +204,8 @@ void TerminalSession::stop() {
 }
 #else
 namespace {
-std::wstring wide(const fs::path& p) { return p.wstring(); }
-std::wstring quoteWindowsArg(const std::wstring& a) {
+std::wstring wide(const fs::path &p) { return p.wstring(); }
+std::wstring quoteWindowsArg(const std::wstring &a) {
   std::wstring result = L"\"";
   std::size_t backslashes = 0;
   for (wchar_t c : a) {
@@ -215,25 +225,27 @@ std::wstring quoteWindowsArg(const std::wstring& a) {
   result.append(backslashes * 2, L'\\');
   return result + L'"';
 }
-void closeHandle(HANDLE& h) {
+void closeHandle(HANDLE &h) {
   if (h) {
     CloseHandle(h);
     h = nullptr;
   }
 }
-}  // namespace
-bool TerminalSession::start(const fs::path& cwd, std::string* error,
-                            const std::string& shell,
-                            const std::vector<std::string>& argv) {
+} // namespace
+bool TerminalSession::start(const fs::path &cwd, std::string *error,
+                            const std::string &shell,
+                            const std::vector<std::string> &argv) {
   stop();
   if (!argv.empty()) {
     if (argv.front().empty()) {
-      if (error) *error = "Empty executable";
+      if (error)
+        *error = "Empty executable";
       return false;
     }
-    for (const auto& a : argv)
+    for (const auto &a : argv)
       if (a.find('\0') != std::string::npos) {
-        if (error) *error = "NUL in process argument";
+        if (error)
+          *error = "NUL in process argument";
         return false;
       }
   }
@@ -286,7 +298,8 @@ bool TerminalSession::start(const fs::path& cwd, std::string* error,
     if (error)
       *error =
           "No se pudo configurar ConPTY: " + std::to_string(GetLastError());
-    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (si.lpAttributeList)
+      DeleteProcThreadAttributeList(si.lpAttributeList);
     ClosePseudoConsole(pseudoconsole_);
     pseudoconsole_ = nullptr;
     closeHandle(input_);
@@ -299,8 +312,9 @@ bool TerminalSession::start(const fs::path& cwd, std::string* error,
                                            : L"powershell.exe -NoLogo -NoExit";
   if (!argv.empty()) {
     command.clear();
-    for (const auto& a : argv) {
-      if (!command.empty()) command += L' ';
+    for (const auto &a : argv) {
+      if (!command.empty())
+        command += L' ';
       command += quoteWindowsArg(dodev::v2::pathFromUtf8(a).wstring());
     }
   }
@@ -326,8 +340,9 @@ bool TerminalSession::start(const fs::path& cwd, std::string* error,
   running_ = true;
   try {
     reader_ = std::thread(&TerminalSession::readerLoop, this);
-  } catch (const std::exception& e) {
-    if (error) *error = e.what();
+  } catch (const std::exception &e) {
+    if (error)
+      *error = e.what();
     TerminateProcess(process_, 1);
     WaitForSingleObject(process_, INFINITE);
     ClosePseudoConsole(pseudoconsole_);
@@ -354,8 +369,9 @@ void TerminalSession::readerLoop() {
   }
   running_ = false;
 }
-bool TerminalSession::sendBytes(const std::string& data) {
-  if (!running_ || !input_) return false;
+bool TerminalSession::sendBytes(const std::string &data) {
+  if (!running_ || !input_)
+    return false;
   std::size_t offset = 0;
   while (offset < data.size()) {
     DWORD written = 0;
@@ -369,28 +385,31 @@ bool TerminalSession::sendBytes(const std::string& data) {
   }
   return true;
 }
-bool TerminalSession::sendLine(const std::string& line) {
+bool TerminalSession::sendLine(const std::string &line) {
   return sendBytes(line + "\r");
 }
 bool TerminalSession::interrupt() { return sendBytes("\x03"); }
 bool TerminalSession::resize(int columns, int rows) {
-  if (!pseudoconsole_ || columns < 1 || rows < 1) return false;
+  if (!pseudoconsole_ || columns < 1 || rows < 1)
+    return false;
   const COORD size{static_cast<SHORT>(columns), static_cast<SHORT>(rows)};
   return SUCCEEDED(ResizePseudoConsole(pseudoconsole_, size));
 }
 void TerminalSession::stop() {
   stopping_ = true;
-  if (process_ && running_) TerminateProcess(process_, 130);
+  if (process_ && running_)
+    TerminateProcess(process_, 130);
   closeHandle(input_);
   if (pseudoconsole_) {
     ClosePseudoConsole(pseudoconsole_);
     pseudoconsole_ = nullptr;
   }
-  if (reader_.joinable()) reader_.join();
+  if (reader_.joinable())
+    reader_.join();
   closeHandle(output_read_);
   closeHandle(process_);
   running_ = false;
   pid_ = 0;
 }
 #endif
-}  // namespace dodev
+} // namespace dodev

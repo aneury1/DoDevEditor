@@ -10,7 +10,7 @@ struct Matrix {
   int version = 0;
   int size = 0;
   int mask = 0;
-  std::vector<uint8_t> pixels;  // row-major, black=1
+  std::vector<uint8_t> pixels; // row-major, black=1
   bool black(int x, int y) const {
     return pixels.at(static_cast<size_t>(y * size + x)) != 0;
   }
@@ -20,7 +20,7 @@ struct Matrix {
 // symbol.
 Matrix encode(std::string_view utf8Text,
               ErrorCorrection ecc = ErrorCorrection::Medium);
-std::string toSvg(const Matrix& qr, int quietModules = 4);
-std::vector<uint8_t> toPng(const Matrix& qr, int pixelsPerModule = 8,
+std::string toSvg(const Matrix &qr, int quietModules = 4);
+std::vector<uint8_t> toPng(const Matrix &qr, int pixelsPerModule = 8,
                            int quietModules = 4);
-}  // namespace dodevqr
+} // namespace dodevqr

@@ -1,8 +1,7 @@
 #pragma once
+#include <deque>
 #include <dodev/abi/PluginABI.h>
 #include <dodev/sdk/TableData.h>
-
-#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -24,132 +23,146 @@ enum class StorageScope : int {
   Workspace = DODEV2_PROJECT
 };
 inline void require(int ok) {
-  if (!ok) throw std::runtime_error("DoDev SDK operation failed");
+  if (!ok)
+    throw std::runtime_error("DoDev SDK operation failed");
 }
 struct JobToken {
   Dodev2Cancelled fn;
-  void* data;
+  void *data;
   bool cancelled() const { return fn && fn(data); }
-  static int check(void* p) {
-    return static_cast<JobToken*>(p)->cancelled() ? 1 : 0;
+  static int check(void *p) {
+    return static_cast<JobToken *>(p)->cancelled() ? 1 : 0;
   }
 };
 class Context {
-  const Dodev2Host* h_;
+  const Dodev2Host *h_;
   // Stable callback addresses until the host removes all registrations.
   std::deque<std::function<void(ViewId)>> actions_, factories_;
   std::deque<std::function<void(std::string, std::string)>> events_;
-  static int action(void* p, ViewId v) noexcept {
+  static int action(void *p, ViewId v) noexcept {
     try {
-      (*static_cast<std::function<void(ViewId)>*>(p))(v);
+      (*static_cast<std::function<void(ViewId)> *>(p))(v);
       return 1;
     } catch (...) {
       return 0;
     }
   }
-  static int event(void* p, const char* e, const char* data) noexcept {
+  static int event(void *p, const char *e, const char *data) noexcept {
     try {
-      (*static_cast<std::function<void(std::string, std::string)>*>(p))(e,
-                                                                        data);
+      (*static_cast<std::function<void(std::string, std::string)> *>(p))(e,
+                                                                         data);
       return 1;
     } catch (...) {
       return 0;
     }
   }
-  static std::string copy(const char* p) { return p ? p : ""; }
+  static std::string copy(const char *p) { return p ? p : ""; }
 
- public:
-  explicit Context(const Dodev2Host* h) : h_(h) {
+public:
+  explicit Context(const Dodev2Host *h) : h_(h) {
     if (!h || h->abi != DODEV2_ABI ||
         h->size < offsetof(Dodev2Host, submit_job))
       throw std::runtime_error("Incompatible host");
   }
-  void command(const std::string& id, const std::string& title,
+  void command(const std::string &id, const std::string &title,
                std::function<void(ViewId)> cb) {
     actions_.push_back(std::move(cb));
     require(h_->command(h_->context, id.c_str(), title.c_str(), action,
                         &actions_.back()));
   }
-  void menu(const std::string& where, const std::string& id) {
+  void menu(const std::string &where, const std::string &id) {
     require(h_->menu(h_->context, where.c_str(), id.c_str()));
   }
-  void shortcut(const std::string& key, const std::string& id) {
+  void shortcut(const std::string &key, const std::string &id) {
     require(h_->shortcut(h_->context, key.c_str(), id.c_str()));
   }
-  void setting(const std::string& id, const std::string& label,
-               const std::string& type, const std::string& value) {
+  void setting(const std::string &id, const std::string &label,
+               const std::string &type, const std::string &value) {
     require(h_->setting(h_->context, id.c_str(), label.c_str(), type.c_str(),
                         value.c_str()));
   }
-  void factory(const std::string& id, const std::string& title,
+  void factory(const std::string &id, const std::string &title,
                ViewLocation place, std::function<void(ViewId)> cb) {
     factories_.push_back(std::move(cb));
     require(h_->factory(h_->context, id.c_str(), title.c_str(), int(place),
                         action, &factories_.back()));
   }
-  ViewId open(const std::string& id, OpenMode mode = OpenMode::Reuse) {
+  ViewId open(const std::string &id, OpenMode mode = OpenMode::Reuse) {
     auto v = h_->open(h_->context, id.c_str(), int(mode));
     require(v != 0);
     return v;
   }
-  void control(ViewId v, int type, const std::string& id,
-               const std::string& label, const std::string& val = {},
-               const std::string& cmd = {}) {
+  void control(ViewId v, int type, const std::string &id,
+               const std::string &label, const std::string &val = {},
+               const std::string &cmd = {}) {
     require(h_->control(h_->context, v, type, id.c_str(), label.c_str(),
                         val.c_str(), cmd.c_str()));
   }
-  void label(ViewId v, const std::string& id, const std::string& text) {
+  void label(ViewId v, const std::string &id, const std::string &text) {
     control(v, DODEV2_LABEL, id, text);
   }
-  void textField(ViewId v, const std::string& id, const std::string& label,
-                 const std::string& val) {
+  void textField(ViewId v, const std::string &id, const std::string &label,
+                 const std::string &val) {
     control(v, DODEV2_TEXT_FIELD, id, label, val);
   }
-  void button(ViewId v, const std::string& id, const std::string& title,
-              const std::string& command) {
+  void choice(ViewId v, const std::string &id, const std::string &label,
+              const std::string &value,
+              const std::vector<std::string> &options) {
+    std::string choices;
+    for (auto &x : options) {
+      if (x.empty() || x.find('\n') != std::string::npos)
+        throw std::runtime_error("Invalid choice");
+      if (!choices.empty())
+        choices += '\n';
+      choices += x;
+    }
+    control(v, DODEV2_CHOICE, id, label, value, choices);
+  }
+  void button(ViewId v, const std::string &id, const std::string &title,
+              const std::string &command) {
     control(v, DODEV2_BUTTON, id, title, {}, command);
   }
-  void textViewer(ViewId v, const std::string& id, const std::string& val) {
+  void textViewer(ViewId v, const std::string &id, const std::string &val) {
     control(v, DODEV2_TEXT_VIEWER, id, {}, val);
   }
-  void table(ViewId v, const std::string& id, const TableData& data,
-             const std::string& selectedCommand) {
+  void table(ViewId v, const std::string &id, const TableData &data,
+             const std::string &selectedCommand) {
     control(v, DODEV2_TABLE, id, {}, encodeTable(data), selectedCommand);
   }
-  std::string selectedRow(ViewId v, const std::string& id) {
+  std::string selectedRow(ViewId v, const std::string &id) {
     return value(v, id + ".selection");
   }
-  std::string value(ViewId v, const std::string& id) {
+  std::string value(ViewId v, const std::string &id) {
     return copy(h_->value(h_->context, v, id.c_str()));
   }
-  void setValue(ViewId v, const std::string& id, const std::string& val) {
+  void setValue(ViewId v, const std::string &id, const std::string &val) {
     require(h_->set_value(h_->context, v, id.c_str(), val.c_str()));
   }
-  void appendLine(ViewId v, const std::string& id, const std::string& line) {
+  void appendLine(ViewId v, const std::string &id, const std::string &line) {
     setValue(v, id, value(v, id) + line + "\n");
   }
-  std::string getSetting(const std::string& id) {
+  std::string getSetting(const std::string &id) {
     return copy(h_->get_setting(h_->context, id.c_str()));
   }
-  void setSetting(const std::string& id, const std::string& val) {
+  void setSetting(const std::string &id, const std::string &val) {
     require(h_->set_setting(h_->context, id.c_str(), val.c_str()));
   }
-  std::string metadata(const std::string& key) {
+  std::string metadata(const std::string &key) {
     return copy(h_->metadata(h_->context, key.c_str()));
   }
-  std::string storagePath(StorageScope scope, const std::string& name,
-                          const std::string& format) {
+  std::string storagePath(StorageScope scope, const std::string &name,
+                          const std::string &format) {
     return copy(h_->storage_path(h_->context, int(scope), name.c_str(),
                                  format.c_str()));
   }
-  void subscribe(const std::string& name,
+  void subscribe(const std::string &name,
                  std::function<void(std::string, std::string)> cb) {
     events_.push_back(std::move(cb));
     require(h_->subscribe(h_->context, name.c_str(), event, &events_.back()));
   }
   // Binary image data encoded in hexadecimal to preserve NUL bytes over the
   // UTF-8 ABI.
-  void image(ViewId v, const std::string& id, const std::string& bytes) {
+  void image(ViewId v, const std::string &id, const std::string &bytes) {
     if (bytes.size() > 8 * 1024 * 1024)
       throw std::runtime_error("Image limit exceeded");
     std::string hex;
@@ -160,7 +173,7 @@ class Context {
     }
     control(v, DODEV2_IMAGE, id, {}, hex);
   }
-  void replaceDocument(const std::string& text) {
+  void replaceDocument(const std::string &text) {
     require(h_->replace_document(h_->context, text.c_str()));
   }
   bool supportsJobs() const {
@@ -171,7 +184,8 @@ class Context {
     return supportsJobs() && h_->jobs_pending(h_->context, view) > 0;
   }
   void cancelJobs(ViewId view) {
-    if (supportsJobs()) h_->cancel_jobs(h_->context, view);
+    if (supportsJobs())
+      h_->cancel_jobs(h_->context, view);
   }
   // Work takes a cancellation token, returns a value; finish runs on host
   // thread. Capture data snapshots in work, not Context, UI objects or plugin
@@ -186,18 +200,18 @@ class Context {
       Finish finish;
       std::optional<R> value;
       std::string error;
-      static void run(void* raw, Dodev2Cancelled fn, void* data) noexcept {
-        auto& p = *static_cast<Payload*>(raw);
+      static void run(void *raw, Dodev2Cancelled fn, void *data) noexcept {
+        auto &p = *static_cast<Payload *>(raw);
         try {
           p.value.emplace(p.work(JobToken{fn, data}));
-        } catch (const std::exception& e) {
+        } catch (const std::exception &e) {
           p.error = e.what();
         } catch (...) {
           p.error = "Background job failed";
         }
       }
-      static int done(void* raw, int cancelled) noexcept {
-        auto& p = *static_cast<Payload*>(raw);
+      static int done(void *raw, int cancelled) noexcept {
+        auto &p = *static_cast<Payload *>(raw);
         try {
           p.finish(std::move(p.value), cancelled != 0, p.error);
           return 1;
@@ -205,8 +219,8 @@ class Context {
           return 0;
         }
       }
-      static void destroy(void* raw) noexcept {
-        delete static_cast<Payload*>(raw);
+      static void destroy(void *raw) noexcept {
+        delete static_cast<Payload *>(raw);
       }
     };
     auto p = std::make_unique<Payload>(
@@ -215,46 +229,46 @@ class Context {
                            Payload::destroy, p.get()));
     p.release();
   }
-  void log(const std::string& msg) { h_->log(h_->context, msg.c_str()); }
+  void log(const std::string &msg) { h_->log(h_->context, msg.c_str()); }
 };
 class Plugin {
- protected:
-  Context* ctx_ = nullptr;
+protected:
+  Context *ctx_ = nullptr;
 
- public:
+public:
   virtual ~Plugin() = default;
-  virtual bool onLoad(Context& c) {
+  virtual bool onLoad(Context &c) {
     ctx_ = &c;
     return true;
   }
   virtual void onUnload() {}
-  virtual void registerCommands(Context&) {}
-  virtual void registerMenus(Context&) {}
-  virtual void registerSettings(Context&) {}
-  virtual void registerWorkspace(Context&) {}
-  virtual void registerEditor(Context&) {}
-  virtual void registerOutput(Context&) {}
-  virtual void registerKeybindings(Context&) {}
-  virtual void registerEvents(Context&) {}
+  virtual void registerCommands(Context &) {}
+  virtual void registerMenus(Context &) {}
+  virtual void registerSettings(Context &) {}
+  virtual void registerWorkspace(Context &) {}
+  virtual void registerEditor(Context &) {}
+  virtual void registerOutput(Context &) {}
+  virtual void registerKeybindings(Context &) {}
+  virtual void registerEvents(Context &) {}
 };
-template <class P>
-struct Adapter {
+template <class P> struct Adapter {
   Context context;
   P plugin;
-  explicit Adapter(const Dodev2Host* h) : context(h) {}
-  static void* create(const Dodev2Host* h) noexcept {
+  explicit Adapter(const Dodev2Host *h) : context(h) {}
+  static void *create(const Dodev2Host *h) noexcept {
     try {
       return new Adapter(h);
     } catch (...) {
       return nullptr;
     }
   }
-  static int load(void* p) noexcept {
+  static int load(void *p) noexcept {
     try {
-      auto& a = *static_cast<Adapter*>(p);
-      auto& c = a.context;
-      auto& m = a.plugin;
-      if (!m.onLoad(c)) return 0;
+      auto &a = *static_cast<Adapter *>(p);
+      auto &c = a.context;
+      auto &m = a.plugin;
+      if (!m.onLoad(c))
+        return 0;
       m.registerCommands(c);
       m.registerMenus(c);
       m.registerSettings(c);
@@ -268,20 +282,20 @@ struct Adapter {
       return 0;
     }
   }
-  static void unload(void* p) noexcept {
+  static void unload(void *p) noexcept {
     try {
-      static_cast<Adapter*>(p)->plugin.onUnload();
+      static_cast<Adapter *>(p)->plugin.onUnload();
     } catch (...) {
     }
   }
-  static void destroy(void* p) noexcept { delete static_cast<Adapter*>(p); }
+  static void destroy(void *p) noexcept { delete static_cast<Adapter *>(p); }
 };
-}  // namespace dodev::sdk
-#define DODEV_EXPORT_PLUGIN(P)                                         \
-  extern "C" DODEV2_EXPORT const Dodev2Plugin* dodev_plugin_v2() {     \
-    using A = ::dodev::sdk::Adapter<P>;                                \
-    static const Dodev2Plugin api = {DODEV2_ABI, sizeof(Dodev2Plugin), \
-                                     A::create,  A::load,              \
-                                     A::unload,  A::destroy};          \
-    return &api;                                                       \
+} // namespace dodev::sdk
+#define DODEV_EXPORT_PLUGIN(P)                                                 \
+  extern "C" DODEV2_EXPORT const Dodev2Plugin *dodev_plugin_v2() {             \
+    using A = ::dodev::sdk::Adapter<P>;                                        \
+    static const Dodev2Plugin api = {DODEV2_ABI, sizeof(Dodev2Plugin),         \
+                                     A::create,  A::load,                      \
+                                     A::unload,  A::destroy};                  \
+    return &api;                                                               \
   }

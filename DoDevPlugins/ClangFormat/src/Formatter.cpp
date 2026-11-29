@@ -1,5 +1,4 @@
 #include "Formatter.h"
-
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -12,14 +11,13 @@
 #define NOMINMAX
 #include <windows.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-#include <cerrno>
-extern char** environ;
+extern char **environ;
 #endif
 namespace clangformat {
 namespace {
@@ -42,7 +40,7 @@ struct Scratch {
     }
 #else
     auto pattern = (fs::temp_directory_path() / "dodev-format-XXXXXX").string();
-    if (auto* p = mkdtemp(pattern.data())) {
+    if (auto *p = mkdtemp(pattern.data())) {
       path = p;
       return;
     }
@@ -57,7 +55,7 @@ struct Scratch {
 #ifdef _WIN32
 // Windows CRT quoting rules, including embedded quotes and trailing
 // backslashes.
-std::wstring quote(const std::wstring& s) {
+std::wstring quote(const std::wstring &s) {
   std::wstring out = L"\"";
   size_t n = 0;
   for (auto c : s) {
@@ -78,11 +76,12 @@ std::wstring quote(const std::wstring& s) {
 struct Handle {
   HANDLE h = INVALID_HANDLE_VALUE;
   ~Handle() {
-    if (h != INVALID_HANDLE_VALUE && h != nullptr) CloseHandle(h);
+    if (h != INVALID_HANDLE_VALUE && h != nullptr)
+      CloseHandle(h);
   }
 };
 #endif
-void run(const std::vector<std::string>& args, const Scratch& scratch,
+void run(const std::vector<std::string> &args, const Scratch &scratch,
          int timeout) {
   const auto input = scratch.path / "input", output = scratch.path / "output",
              errors = scratch.path / "errors";
@@ -98,8 +97,9 @@ void run(const std::vector<std::string>& args, const Scratch& scratch,
       err.h == INVALID_HANDLE_VALUE)
     throw std::runtime_error("Cannot redirect formatter streams");
   std::wstring cmd;
-  for (auto& a : args) {
-    if (!cmd.empty()) cmd += L' ';
+  for (auto &a : args) {
+    if (!cmd.empty())
+      cmd += L' ';
     cmd += quote(fs::u8path(a).wstring());
   }
   STARTUPINFOW si{};
@@ -124,15 +124,16 @@ void run(const std::vector<std::string>& args, const Scratch& scratch,
     throw std::runtime_error("clang-format failed (exit " +
                              std::to_string(code) + ")");
 #else
-  std::vector<char*> argv;
-  for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+  std::vector<char *> argv;
+  for (auto &a : args)
+    argv.push_back(const_cast<char *>(a.c_str()));
   argv.push_back(nullptr);
   posix_spawn_file_actions_t actions;
   posix_spawnattr_t attr;
   if (posix_spawn_file_actions_init(&actions))
     throw std::runtime_error("Cannot initialize formatter redirection");
   struct Actions {
-    posix_spawn_file_actions_t* p;
+    posix_spawn_file_actions_t *p;
     ~Actions() { posix_spawn_file_actions_destroy(p); }
   } cleanup{&actions};
   if (posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, input.c_str(),
@@ -145,7 +146,7 @@ void run(const std::vector<std::string>& args, const Scratch& scratch,
   if (posix_spawnattr_init(&attr))
     throw std::runtime_error("Cannot initialize formatter process");
   struct Attr {
-    posix_spawnattr_t* p;
+    posix_spawnattr_t *p;
     ~Attr() { posix_spawnattr_destroy(p); }
   } cleanupAttr{&attr};
   if (posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP) ||
@@ -161,7 +162,8 @@ void run(const std::vector<std::string>& args, const Scratch& scratch,
   int status = 0;
   for (;;) {
     auto r = waitpid(pid, &status, WNOHANG);
-    if (r == pid) break;
+    if (r == pid)
+      break;
     if (r < 0 && errno != EINTR)
       throw std::runtime_error("Cannot wait for clang-format");
     if (std::chrono::steady_clock::now() >= deadline) {
@@ -177,13 +179,15 @@ void run(const std::vector<std::string>& args, const Scratch& scratch,
 #endif
 }
 std::string lower(std::string s) {
-  for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+  for (auto &c : s)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
   return s;
 }
-}  // namespace
-bool supports(const std::string& extensions, const fs::path& filename) {
+} // namespace
+bool supports(const std::string &extensions, const fs::path &filename) {
   auto ext = lower(filename.extension().u8string());
-  if (ext.empty()) return false;
+  if (ext.empty())
+    return false;
   size_t i = 0;
   while (i <= extensions.size()) {
     auto end = extensions.find(',', i);
@@ -191,14 +195,16 @@ bool supports(const std::string& extensions, const fs::path& filename) {
     x.erase(std::remove_if(x.begin(), x.end(),
                            [](unsigned char c) { return std::isspace(c); }),
             x.end());
-    if (x == ext) return true;
-    if (end == std::string::npos) break;
+    if (x == ext)
+      return true;
+    if (end == std::string::npos)
+      break;
     i = end + 1;
   }
   return false;
 }
-std::string format(const std::string& executable, const std::string& style,
-                   const fs::path& filename, const std::string& source,
+std::string format(const std::string &executable, const std::string &style,
+                   const fs::path &filename, const std::string &source,
                    int timeout) {
   if (source.size() > MaxInput || source.find('\0') != std::string::npos)
     throw std::runtime_error(
@@ -210,7 +216,8 @@ std::string format(const std::string& executable, const std::string& style,
   {
     std::ofstream f(scratch.path / "input", std::ios::binary);
     f.write(source.data(), source.size());
-    if (!f) throw std::runtime_error("Cannot write formatter input");
+    if (!f)
+      throw std::runtime_error("Cannot write formatter input");
   }
   // Real document path allows clang-format to discover the project's
   // .clang-format.
@@ -233,4 +240,4 @@ std::string format(const std::string& executable, const std::string& style,
     throw std::runtime_error("Invalid formatter output; original retained");
   return result;
 }
-}  // namespace clangformat
+} // namespace clangformat

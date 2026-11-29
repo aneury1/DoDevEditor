@@ -35,41 +35,41 @@ struct Snapshot {
 // to kMaxCapturedLines decoded lines; the oldest are discarded when the limit
 // is hit.
 class CaptureSession {
- public:
+public:
   static constexpr std::size_t kMaxCapturedLines = 20000;
   CaptureSession() = default;
   ~CaptureSession();
-  CaptureSession(const CaptureSession&) = delete;
-  CaptureSession& operator=(const CaptureSession&) = delete;
-  bool start(const PortOptions& options, std::string* error = nullptr);
+  CaptureSession(const CaptureSession &) = delete;
+  CaptureSession &operator=(const CaptureSession &) = delete;
+  bool start(const PortOptions &options, std::string *error = nullptr);
   void stop();
-  bool setFilter(FilterMode mode, const std::string& pattern,
-                 bool caseSensitive, std::string* error = nullptr);
+  bool setFilter(FilterMode mode, const std::string &pattern,
+                 bool caseSensitive, std::string *error = nullptr);
   Snapshot snapshot(bool onlyMatching = true,
                     std::size_t maxLines = 2500) const;
   std::string exportText(bool onlyMatching = true) const;
   void clear();
   bool running() const { return running_.load(); }
-  bool sendBytes(const std::string& bytes,
-                 std::string* error = nullptr);  // raw interactive serial TX
-  static bool validatePort(const std::string& port,
-                           std::string* error = nullptr);
-  static bool validateOptions(const PortOptions& options,
-                              std::string* error = nullptr);
+  bool sendBytes(const std::string &bytes,
+                 std::string *error = nullptr); // raw interactive serial TX
+  static bool validatePort(const std::string &port,
+                           std::string *error = nullptr);
+  static bool validateOptions(const PortOptions &options,
+                              std::string *error = nullptr);
   static std::vector<std::string> availablePorts();
   // Used by the small privileged helper; writes raw bytes to stdout.
-  static int runReaderToStdout(const PortOptions& options,
-                               std::string* error = nullptr);
+  static int runReaderToStdout(const PortOptions &options,
+                               std::string *error = nullptr);
 
- private:
+private:
   void worker(PortOptions options);
-  void appendBytes(const unsigned char* data, std::size_t size);
+  void appendBytes(const unsigned char *data, std::size_t size);
   void appendLineUnlocked(std::string line);
   void setStatus(std::string status);
-  bool matchingUnlocked(const std::string& line) const;
-  void readDirect(const PortOptions& options);
+  bool matchingUnlocked(const std::string &line) const;
+  void readDirect(const PortOptions &options);
 #ifndef _WIN32
-  void readViaPolkit(const PortOptions& options);
+  void readViaPolkit(const PortOptions &options);
   std::atomic<int> helperPid_{-1};
 #endif
   mutable std::mutex mutex_;
@@ -78,7 +78,7 @@ class CaptureSession {
   std::atomic<bool> running_{false};
   mutable std::mutex txMutex_;
 #ifdef _WIN32
-  void* activeHandle_ = nullptr;
+  void *activeHandle_ = nullptr;
 #else
   int activeFd_ = -1;
   int polkitInputFd_ = -1;
@@ -92,4 +92,4 @@ class CaptureSession {
   bool caseSensitive_ = false;
   std::regex regex_;
 };
-}  // namespace dodev::serial
+} // namespace dodev::serial

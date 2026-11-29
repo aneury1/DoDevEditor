@@ -12,12 +12,13 @@ class AI final : public Plugin {
     c.timeoutSeconds = 30;
     return c;
   }
-  void showModels(ViewId v, const dodev::ai::ModelList& m) {
+  void showModels(ViewId v, const dodev::ai::ModelList &m) {
     std::string s = m.error;
-    for (auto& x : m.models) s += x + "\n";
+    for (auto &x : m.models)
+      s += x + "\n";
     ctx_->setValue(v, "models", s);
   }
-  void showReply(const std::string& q, const dodev::ai::Reply& a) {
+  void showReply(const std::string &q, const dodev::ai::Reply &a) {
     if (a.success) {
       conversation.push_back({"user", q});
       conversation.push_back({"assistant", a.answer});
@@ -30,8 +31,8 @@ class AI final : public Plugin {
     ctx_->setValue(o, "chat", clean(report));
   }
 
- public:
-  void registerSettings(Context& c) override {
+public:
+  void registerSettings(Context &c) override {
     c.setting("endpoint", "Chat endpoint", "string",
               "http://127.0.0.1:11434/v1/chat/completions");
     c.setting("model", "Default model", "string", "llama3.2");
@@ -40,14 +41,16 @@ class AI final : public Plugin {
     c.setting("authMode", "Authentication (auto, none, bearer)", "string",
               "none");
   }
-  void registerCommands(Context& c) override {
+  void registerCommands(Context &c) override {
     c.command("ai.open", "AI Assistant",
               [this](ViewId) { ctx_->open("ai.workspace"); });
     c.command("ai.cancel", "Cancel AI request",
               [this](ViewId v) { ctx_->cancelJobs(v); });
     c.command("ai.models", "List models", [this](ViewId v) {
-      if (!v) v = ctx_->open("ai.workspace");
-      if (ctx_->jobsPending(v)) return;
+      if (!v)
+        v = ctx_->open("ai.workspace");
+      if (ctx_->jobsPending(v))
+        return;
       auto cfg = config(v);
       if (!ctx_->supportsJobs()) {
         showModels(v, dodev::ai::listModels(cfg));
@@ -61,7 +64,7 @@ class AI final : public Plugin {
                                          [t] { return t.cancelled(); });
           },
           [this, v](std::optional<dodev::ai::ModelList> m, bool cancelled,
-                    const std::string& e) {
+                    const std::string &e) {
             if (cancelled || !m)
               ctx_->setValue(v, "models", cancelled ? "Cancelled" : e);
             else
@@ -69,8 +72,10 @@ class AI final : public Plugin {
           });
     });
     c.command("ai.send", "Send message", [this](ViewId v) {
-      if (!v) v = ctx_->open("ai.workspace");
-      if (ctx_->jobsPending(v)) return;
+      if (!v)
+        v = ctx_->open("ai.workspace");
+      if (ctx_->jobsPending(v))
+        return;
       auto q = ctx_->value(v, "question");
       auto cfg = config(v);
       auto history = conversation;
@@ -87,7 +92,7 @@ class AI final : public Plugin {
                                        [t] { return t.cancelled(); });
           },
           [this, q](std::optional<dodev::ai::Reply> a, bool cancelled,
-                    const std::string& e) {
+                    const std::string &e) {
             if (cancelled || !a) {
               dodev::ai::Reply reply;
               reply.error = cancelled ? "Cancelled" : e;
@@ -98,8 +103,8 @@ class AI final : public Plugin {
     });
   }
 
-  void registerMenus(Context& c) override { c.menu("Tools", "ai.open"); }
-  void registerWorkspace(Context& c) override {
+  void registerMenus(Context &c) override { c.menu("Tools", "ai.open"); }
+  void registerWorkspace(Context &c) override {
     c.factory("ai.workspace", "AI Assistant", ViewLocation::Workspace,
               [this](ViewId v) {
                 ctx_->textField(v, "endpoint", "Endpoint",
@@ -113,11 +118,11 @@ class AI final : public Plugin {
                              "ai.cancel");
               });
   }
-  void registerEditor(Context& c) override {
+  void registerEditor(Context &c) override {
     c.factory("ai.chat", "AI Chat", ViewLocation::Editor,
               [this](ViewId v) { ctx_->textViewer(v, "chat", report); });
   }
-  void registerEvents(Context& c) override {
+  void registerEvents(Context &c) override {
     c.subscribe("workspace.closed", [this](auto, auto) {
       conversation.clear();
       report.clear();

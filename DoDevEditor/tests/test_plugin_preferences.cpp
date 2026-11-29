@@ -1,14 +1,15 @@
 #include <dodev/v2/PluginPreferences.h>
 #include <dodev/v2/Utf8Path.h>
-
 #include <iostream>
 #include <stdexcept>
 using namespace dodev::v2;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
-int main(int argc, char** argv) {
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
+int main(int argc, char **argv) {
   try {
-    if (argc != 3) return 2;
+    if (argc != 3)
+      return 2;
     fs::path src = argv[1], root = argv[2];
     fs::remove_all(root);
     fs::create_directories(root / "custom plugins");
@@ -55,7 +56,7 @@ int main(int argc, char** argv) {
     }
     fs::remove_all(root);
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

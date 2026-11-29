@@ -1,5 +1,4 @@
 #include "SourceSymbols.h"
-
 #include <algorithm>
 #include <cctype>
 #include <regex>
@@ -9,25 +8,27 @@
 namespace dodev::symbols {
 namespace {
 std::string lower(std::string s) {
-  for (char& c : s)
+  for (char &c : s)
     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return s;
 }
-std::string trim(const std::string& s) {
+std::string trim(const std::string &s) {
   const auto a = s.find_first_not_of(" \t\r\n");
   return a == std::string::npos
              ? ""
              : s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
 }
-std::string extOf(const std::string& path) {
+std::string extOf(const std::string &path) {
   const auto p = path.find_last_of('.');
   return p == std::string::npos ? "" : lower(path.substr(p));
 }
 std::string signature(std::string s) {
-  for (char& c : s)
-    if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+  for (char &c : s)
+    if (c == '\t' || c == '\n' || c == '\r')
+      c = ' ';
   s = trim(s);
-  if (s.size() > 280) s.resize(280);
+  if (s.size() > 280)
+    s.resize(280);
   return s;
 }
 // Preserve byte offsets/newlines so navigation still points at the unsaved
@@ -51,7 +52,8 @@ std::string maskCommentsAndLiterals(std::string_view source, bool python) {
                next = i + 1 < source.size() ? source[i + 1] : '\0';
     auto erase = [&](size_t n) {
       for (size_t j = 0; j < n && i + j < source.size(); ++j)
-        if (masked[i + j] != '\n') masked[i + j] = ' ';
+        if (masked[i + j] != '\n')
+          masked[i + j] = ' ';
     };
     if (state == State::Line) {
       if (ch == '\n')
@@ -128,12 +130,13 @@ std::string maskCommentsAndLiterals(std::string_view source, bool python) {
   return masked;
 }
 struct Navigator {
-  Result& result;
+  Result &result;
   std::string_view original;
   std::set<std::string> seen;
   void add(std::string kind, std::string name, size_t offset, size_t start,
            size_t length) {
-    if (name.empty() || name.size() > 200 || offset >= original.size()) return;
+    if (name.empty() || name.size() > 200 || offset >= original.size())
+      return;
     const size_t line =
         1 + static_cast<size_t>(std::count(
                 original.begin(),
@@ -142,7 +145,8 @@ struct Navigator {
     const size_t column =
         offset - (last == std::string_view::npos ? 0 : last + 1) + 1;
     const std::string key = std::to_string(offset) + ":" + name;
-    if (!seen.insert(key).second) return;
+    if (!seen.insert(key).second)
+      return;
     if (result.rows.size() >= 15000) {
       result.truncated = true;
       return;
@@ -155,7 +159,7 @@ struct Navigator {
          column});
   }
 };
-bool keyword(const std::string& name) {
+bool keyword(const std::string &name) {
   static const std::set<std::string> skip = {
       "if",      "for",      "while",         "switch",  "catch",
       "return",  "sizeof",   "decltype",      "alignof", "new",
@@ -164,18 +168,19 @@ bool keyword(const std::string& name) {
       "require", "print",    "assert",        "try"};
   return skip.count(name) > 0;
 }
-void runRegex(Navigator& n, const std::string& clean, const std::regex& pattern,
-              const std::string& kind, int capture = 1) {
+void runRegex(Navigator &n, const std::string &clean, const std::regex &pattern,
+              const std::string &kind, int capture = 1) {
   for (std::sregex_iterator it(clean.begin(), clean.end(), pattern), end;
        it != end; ++it) {
     const auto m = *it;
     const auto name = m[capture].str();
-    if (keyword(name)) continue;
+    if (keyword(name))
+      continue;
     n.add(kind, name, static_cast<size_t>(m.position(capture)),
           static_cast<size_t>(m.position()), static_cast<size_t>(m.length()));
   }
 }
-}  // namespace
+} // namespace
 Result extractRegex(std::string_view path, std::string_view contents) {
   Result out;
   if (contents.size() > 4 * 1024 * 1024) {
@@ -263,21 +268,23 @@ Result extractRegex(std::string_view path, std::string_view contents) {
     }
   }
   std::stable_sort(
-      out.rows.begin(), out.rows.end(), [](const Symbol& a, const Symbol& b) {
+      out.rows.begin(), out.rows.end(), [](const Symbol &a, const Symbol &b) {
         return a.line == b.line ? a.column < b.column : a.line < b.line;
       });
   if (cLike && !kt && ext != ".java" && ext != ".cs") {
     std::vector<size_t> lines{0};
     for (size_t i = 0; i < clean.size(); ++i)
-      if (clean[i] == '\n') lines.push_back(i + 1);
+      if (clean[i] == '\n')
+        lines.push_back(i + 1);
     static const std::regex call(R"(\b([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*\()");
-    for (const auto& sym : out.rows) {
+    for (const auto &sym : out.rows) {
       if ((sym.kind != "function" && sym.kind != "method") ||
           sym.line > lines.size())
         continue;
       auto start = lines[sym.line - 1] + sym.column - 1;
       auto open = clean.find_first_of("(;{}", start);
-      if (open == std::string::npos || clean[open] != '(') continue;
+      if (open == std::string::npos || clean[open] != '(')
+        continue;
       size_t end = open + 1;
       int depth = 1;
       for (; end < clean.size() && depth; ++end) {
@@ -287,7 +294,8 @@ Result extractRegex(std::string_view path, std::string_view contents) {
           --depth;
       }
       auto body = clean.find_first_of(";{}", end);
-      if (body == std::string::npos || clean[body] != '{') continue;
+      if (body == std::string::npos || clean[body] != '{')
+        continue;
       end = body + 1;
       depth = 1;
       for (; end < clean.size() && depth; ++end) {
@@ -296,13 +304,15 @@ Result extractRegex(std::string_view path, std::string_view contents) {
         else if (clean[end] == '}')
           --depth;
       }
-      if (depth) continue;
+      if (depth)
+        continue;
       for (std::sregex_iterator
                it(clean.begin() + body + 1, clean.begin() + end - 1, call),
            last;
            it != last; ++it) {
         auto name = (*it)[1].str();
-        if (keyword(name)) continue;
+        if (keyword(name))
+          continue;
         auto offset = body + 1 + it->position(1);
         out.calls.push_back(
             {sym.name, name, sym.line,
@@ -314,30 +324,31 @@ Result extractRegex(std::string_view path, std::string_view contents) {
   }
   return out;
 }
-std::vector<Symbol> filter(const std::vector<Symbol>& rows,
+std::vector<Symbol> filter(const std::vector<Symbol> &rows,
                            std::string_view needle) {
   std::vector<Symbol> out;
   const auto q = lower(std::string(needle));
-  for (const auto& row : rows)
+  for (const auto &row : rows)
     if (q.empty() || lower(row.name).find(q) != std::string::npos ||
         lower(row.kind).find(q) != std::string::npos)
       out.push_back(row);
   return out;
 }
-std::string toCsv(const std::vector<Symbol>& rows) {
-  const auto escaped = [](const std::string& value) {
+std::string toCsv(const std::vector<Symbol> &rows) {
+  const auto escaped = [](const std::string &value) {
     std::string s = "\"";
     for (const char ch : value) {
-      if (ch == '\"') s += '\"';
+      if (ch == '\"')
+        s += '\"';
       s += ch;
     }
     return s + '\"';
   };
   std::string result = "Kind,Name,Line,Column,Signature\n";
-  for (const auto& s : rows)
+  for (const auto &s : rows)
     result += escaped(s.kind) + "," + escaped(s.name) + "," +
               std::to_string(s.line) + "," + std::to_string(s.column) + "," +
               escaped(s.signature) + "\n";
   return result;
 }
-}  // namespace dodev::symbols
+} // namespace dodev::symbols

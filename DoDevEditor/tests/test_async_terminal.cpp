@@ -1,20 +1,19 @@
+#include "AsyncTerminal.h"
+#include "TerminalScreen.h"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
-
-#include "AsyncTerminal.h"
-#include "TerminalScreen.h"
 using namespace dodev;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
 int main() {
   try {
     TerminalScreen screen(60, 4);
-    screen.feed(
-        "history should not be truncated at "
-        "resize\r\nline2\r\nline3\r\nline4\r\nline5");
+    screen.feed("history should not be truncated at "
+                "resize\r\nline2\r\nline3\r\nline4\r\nline5");
     screen.resize(10, 4);
     screen.resize(80, 4);
     screen.scroll(1);
@@ -29,7 +28,8 @@ int main() {
     std::string out;
     for (int i = 0; i < 200; ++i) {
       out += t.takeOutput();
-      if (out.find("DODEV_READY") != std::string::npos) break;
+      if (out.find("DODEV_READY") != std::string::npos)
+        break;
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     CHECK(out.find("DODEV_READY") != std::string::npos);
@@ -39,7 +39,8 @@ int main() {
     out.clear();
     for (int i = 0; i < 200; ++i) {
       out += t.takeOutput();
-      if (out.find("DODEV_RESTART") != std::string::npos) break;
+      if (out.find("DODEV_RESTART") != std::string::npos)
+        break;
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     CHECK(out.find("DODEV_RESTART") != std::string::npos);
@@ -48,6 +49,18 @@ int main() {
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
     CHECK(t.finished());
     CHECK(!t.sendBytes("ignored"));
+    AsyncTerminal profile;
+    CHECK(profile.start(std::filesystem::current_path(), "",
+                        {"/bin/echo", "argument with spaces"}));
+    std::string result;
+    for (int i = 0; i < 200; ++i) {
+      result += profile.takeOutput();
+      if (result.find("argument with spaces") != std::string::npos)
+        break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(result.find("argument with spaces") != std::string::npos);
+    profile.requestClose();
     AsyncTerminal quick;
     CHECK(quick.start(std::filesystem::current_path(), "/bin/sh"));
     quick.requestClose();
@@ -57,7 +70,7 @@ int main() {
 #endif
     std::cout << "Async terminal and historical resize passed\n";
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

@@ -11,3 +11,9 @@ wxWidgets development package is installed here. MSVC/MinGW, native GUI and Wind
 runtime verification remain pending. No plugin ABI changes. Prior feature gaps
 (e.g. POSIX-only Remote Journal SSH backend) remain unchanged.
 See docs/ALPHA7_WINDOWS_DEPENDENCIES.md.
+
+Alpha 9: Linux headless Release build; 12 plugin modules; 22/22 CTest tests passed. Native wxWidgets/Windows not verified. See docs/ALPHA9_TERMINAL_WORKSPACE.md.
+
+Alpha 10: Linux incremental headless build, 22/22 CTest tests passed. Native GUI and Windows unverified. See docs/ALPHA10_WORKSPACE_TABS.md.
+
+Alpha 11: Linux clean Release headless build, 23/23 CTest tests passed, including v2_recent_history. Native GUI and Windows unverified. See docs/ALPHA11_RECENT_HISTORY.md.

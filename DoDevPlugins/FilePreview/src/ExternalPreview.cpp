@@ -1,11 +1,10 @@
+#include "FilePreview.h"
 #include <cerrno>
 #include <chrono>
 #include <fstream>
 #include <random>
 #include <stdexcept>
 #include <thread>
-
-#include "FilePreview.h"
 #ifdef _WIN32
 #define NOMINMAX
 #include <windows.h>
@@ -14,7 +13,7 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
-extern char** environ;
+extern char **environ;
 #endif
 namespace preview {
 namespace {
@@ -41,7 +40,7 @@ struct Scratch {
   }
 };
 #ifdef _WIN32
-std::wstring quote(const std::wstring& s) {
+std::wstring quote(const std::wstring &s) {
   std::wstring out = L"\"";
   size_t n = 0;
   for (auto c : s) {
@@ -62,11 +61,12 @@ std::wstring quote(const std::wstring& s) {
   return out + L"\"";
 }
 #endif
-void run(const std::vector<std::string>& a) {
+void run(const std::vector<std::string> &a) {
 #ifdef _WIN32
   std::wstring command;
-  for (auto& arg : a) {
-    if (!command.empty()) command += L' ';
+  for (auto &arg : a) {
+    if (!command.empty())
+      command += L' ';
     command += quote(std::filesystem::u8path(arg).wstring());
   }
   STARTUPINFOW si{};
@@ -89,8 +89,9 @@ void run(const std::vector<std::string>& a) {
   if (code)
     throw std::runtime_error("Renderer returned error " + std::to_string(code));
 #else
-  std::vector<char*> argv;
-  for (auto& arg : a) argv.push_back(const_cast<char*>(arg.c_str()));
+  std::vector<char *> argv;
+  for (auto &arg : a)
+    argv.push_back(const_cast<char *>(arg.c_str()));
   argv.push_back(nullptr);
   pid_t pid;
   posix_spawnattr_t attr;
@@ -99,14 +100,17 @@ void run(const std::vector<std::string>& a) {
   posix_spawnattr_setpgroup(&attr, 0);
   int err = posix_spawnp(&pid, argv[0], nullptr, &attr, argv.data(), environ);
   posix_spawnattr_destroy(&attr);
-  if (err) throw std::runtime_error("Renderer not found: " + a.front());
+  if (err)
+    throw std::runtime_error("Renderer not found: " + a.front());
   auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
   int status = 0;
   while (true) {
     auto r = waitpid(pid, &status, WNOHANG);
-    if (r == pid) break;
+    if (r == pid)
+      break;
     if (r < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       throw std::runtime_error("Renderer wait failed");
     }
     if (std::chrono::steady_clock::now() >= deadline) {
@@ -120,10 +124,10 @@ void run(const std::vector<std::string>& a) {
     throw std::runtime_error("Renderer failed: " + a.front());
 #endif
 }
-}  // namespace
-std::string externalImage(const std::filesystem::path& path,
-                          const std::string& source, const std::string& ext,
-                          const std::string& executable, int page) {
+} // namespace
+std::string externalImage(const std::filesystem::path &path,
+                          const std::string &source, const std::string &ext,
+                          const std::string &executable, int page) {
   if (executable.empty())
     throw std::runtime_error("Renderer is not configured");
   Scratch tmp;
@@ -138,11 +142,13 @@ std::string externalImage(const std::filesystem::path& path,
       throw std::runtime_error("Diagram exceeds preview size limit");
     std::ofstream f(input, std::ios::binary);
     f.write(source.data(), source.size());
-    if (!f) throw std::runtime_error("Cannot write renderer input");
+    if (!f)
+      throw std::runtime_error("Cannot write renderer input");
   }
   auto in = input.u8string(), out = output.u8string();
   if (ext == ".pdf") {
-    if (page < 1 || page > 10000) throw std::runtime_error("Invalid PDF page");
+    if (page < 1 || page > 10000)
+      throw std::runtime_error("Invalid PDF page");
     auto p = std::to_string(page);
     run({executable, "-f", p, "-l", p, "-scale-to", "1600", "-singlefile",
          "-png", in, (tmp.path / "preview").u8string()});
@@ -158,4 +164,4 @@ std::string externalImage(const std::filesystem::path& path,
     throw std::runtime_error("Unsupported external renderer");
   return readBounded(output, 16 * 1024 * 1024);
 }
-}  // namespace preview
+} // namespace preview

@@ -13,15 +13,20 @@ class SlowOperation {
   std::chrono::steady_clock::time_point start_ =
       std::chrono::steady_clock::now();
 
- public:
+public:
   SlowOperation(std::filesystem::path file, std::string name)
       : file_(std::move(file)), name_(std::move(name)) {}
   ~SlowOperation() noexcept {
+    record(file_, name_, std::chrono::steady_clock::now() - start_);
+  }
+  static void record(const std::filesystem::path &file_,
+                     const std::string &name_,
+                     std::chrono::steady_clock::duration duration) noexcept {
     try {
-      auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::steady_clock::now() - start_)
+      auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(duration)
                     .count();
-      if (ms < 150) return;
+      if (ms < 150)
+        return;
       std::error_code ec;
       std::filesystem::create_directories(file_.parent_path(), ec);
       if (std::filesystem::file_size(file_, ec) > 512 * 1024 && !ec) {
@@ -36,4 +41,4 @@ class SlowOperation {
     }
   }
 };
-}  // namespace dodev::v2
+} // namespace dodev::v2

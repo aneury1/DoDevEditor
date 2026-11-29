@@ -1,5 +1,4 @@
 #include "QRMatrix.h"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -286,7 +285,7 @@ constexpr int kAlign[40][7] = {
 };
 
 using Bits = std::vector<uint8_t>;
-void addBits(Bits& bits, unsigned value, int count) {
+void addBits(Bits &bits, unsigned value, int count) {
   for (int i = count - 1; i >= 0; --i)
     bits.push_back(static_cast<uint8_t>((value >> i) & 1u));
 }
@@ -298,7 +297,7 @@ uint8_t mul(uint8_t a, uint8_t b) {
   }
   return static_cast<uint8_t>(z);
 }
-std::vector<uint8_t> reedSolomon(const std::vector<uint8_t>& data, int degree) {
+std::vector<uint8_t> reedSolomon(const std::vector<uint8_t> &data, int degree) {
   std::vector<uint8_t> gen{1};
   uint8_t root = 1;
   for (int i = 0; i < degree; ++i) {
@@ -322,7 +321,7 @@ std::vector<uint8_t> reedSolomon(const std::vector<uint8_t>& data, int degree) {
       buf.begin() + static_cast<std::ptrdiff_t>(data.size()), buf.end());
 }
 int capacity(int version, ErrorCorrection ecc) {
-  const auto& s = kBlocks[version - 1][static_cast<int>(ecc)];
+  const auto &s = kBlocks[version - 1][static_cast<int>(ecc)];
   return s.countA * s.dataA + s.countB * s.dataB;
 }
 int sizeFor(int ver) { return ver * 4 + 17; }
@@ -332,18 +331,19 @@ struct Grid {
   std::vector<uint8_t> cell;
   std::vector<uint8_t> function;
   explicit Grid(int size_)
-      : size(size_),
-        cell(static_cast<size_t>(size_ * size_)),
+      : size(size_), cell(static_cast<size_t>(size_ * size_)),
         function(cell.size()) {}
   size_t at(int x, int y) const { return static_cast<size_t>(y * size + x); }
   bool inside(int x, int y) const {
     return x >= 0 && y >= 0 && x < size && y < size;
   }
   void put(int x, int y, bool black, bool fn = true) {
-    if (!inside(x, y)) return;
+    if (!inside(x, y))
+      return;
     const size_t k = at(x, y);
     cell[k] = static_cast<uint8_t>(black);
-    if (fn) function[k] = 1;
+    if (fn)
+      function[k] = 1;
   }
   bool get(int x, int y) const { return cell[at(x, y)] != 0; }
   void finder(int centerX, int centerY) {
@@ -364,23 +364,30 @@ struct Grid {
         (eccBits[static_cast<int>(ecc)] << 3u) | static_cast<unsigned>(mask);
     unsigned bits = data << 10u;
     for (int i = 14; i >= 10; --i)
-      if ((bits >> i) & 1u) bits ^= 0x537u << (i - 10);
+      if ((bits >> i) & 1u)
+        bits ^= 0x537u << (i - 10);
     bits = ((data << 10u) | bits) ^ 0x5412u;
     auto b = [&](int i) -> bool { return ((bits >> i) & 1u) != 0; };
-    for (int i = 0; i <= 5; ++i) put(8, i, b(i));
+    for (int i = 0; i <= 5; ++i)
+      put(8, i, b(i));
     put(8, 7, b(6));
     put(8, 8, b(7));
     put(7, 8, b(8));
-    for (int i = 9; i < 15; ++i) put(14 - i, 8, b(i));
-    for (int i = 0; i < 8; ++i) put(size - 1 - i, 8, b(i));
-    for (int i = 8; i < 15; ++i) put(8, size - 15 + i, b(i));
+    for (int i = 9; i < 15; ++i)
+      put(14 - i, 8, b(i));
+    for (int i = 0; i < 8; ++i)
+      put(size - 1 - i, 8, b(i));
+    for (int i = 8; i < 15; ++i)
+      put(8, size - 15 + i, b(i));
     put(8, size - 8, true);
   }
   void drawVersion(int version) {
-    if (version < 7) return;
+    if (version < 7)
+      return;
     unsigned bits = static_cast<unsigned>(version) << 12u;
     for (int i = 17; i >= 12; --i)
-      if (((bits >> i) & 1u) != 0) bits ^= 0x1F25u << (i - 12);
+      if (((bits >> i) & 1u) != 0)
+        bits ^= 0x1F25u << (i - 12);
     bits |= static_cast<unsigned>(version) << 12u;
     for (int i = 0; i < 18; ++i) {
       const bool bit = ((bits >> i) & 1u) != 0;
@@ -394,9 +401,10 @@ struct Grid {
       put(6, i, (i % 2) == 0);
       put(i, 6, (i % 2) == 0);
     }
-    const int* align = kAlign[version - 1];
+    const int *align = kAlign[version - 1];
     int count = 0;
-    while (count < 7 && align[count] > 0) ++count;
+    while (count < 7 && align[count] > 0)
+      ++count;
     for (int yi = 0; yi < count; ++yi)
       for (int xi = 0; xi < count; ++xi) {
         // Three finder corners never receive an alignment pattern.
@@ -408,20 +416,22 @@ struct Grid {
     finder(3, 3);
     finder(size - 4, 3);
     finder(3, size - 4);
-    drawFormat(ecc, 0);  // Reserve format positions before placing data.
+    drawFormat(ecc, 0); // Reserve format positions before placing data.
     drawVersion(version);
   }
-  void placeData(const std::vector<uint8_t>& words) {
+  void placeData(const std::vector<uint8_t> &words) {
     int bitIndex = 0;
     const int bitCount = static_cast<int>(words.size() * 8u);
     for (int right = size - 1; right >= 1; right -= 2) {
-      if (right == 6) --right;
+      if (right == 6)
+        --right;
       bool upward = (((right + 1) & 2) == 0);
       for (int vert = 0; vert < size; ++vert) {
         const int y = upward ? size - 1 - vert : vert;
         for (int dx = 0; dx < 2; ++dx) {
           const int x = right - dx;
-          if (function[at(x, y)]) continue;
+          if (function[at(x, y)])
+            continue;
           bool value = false;
           if (bitIndex < bitCount)
             value = ((words[static_cast<size_t>(bitIndex / 8)] >>
@@ -437,29 +447,30 @@ struct Grid {
   }
   static bool maskBit(int x, int y, int m) {
     switch (m) {
-      case 0:
-        return ((x + y) % 2) == 0;
-      case 1:
-        return (y % 2) == 0;
-      case 2:
-        return (x % 3) == 0;
-      case 3:
-        return ((x + y) % 3) == 0;
-      case 4:
-        return (((y / 2) + (x / 3)) % 2) == 0;
-      case 5:
-        return (((x * y) % 2) + ((x * y) % 3)) == 0;
-      case 6:
-        return (((x * y) % 2 + (x * y) % 3) % 2) == 0;
-      default:
-        return (((x + y) % 2 + (x * y) % 3) % 2) == 0;
+    case 0:
+      return ((x + y) % 2) == 0;
+    case 1:
+      return (y % 2) == 0;
+    case 2:
+      return (x % 3) == 0;
+    case 3:
+      return ((x + y) % 3) == 0;
+    case 4:
+      return (((y / 2) + (x / 3)) % 2) == 0;
+    case 5:
+      return (((x * y) % 2) + ((x * y) % 3)) == 0;
+    case 6:
+      return (((x * y) % 2 + (x * y) % 3) % 2) == 0;
+    default:
+      return (((x + y) % 2 + (x * y) % 3) % 2) == 0;
     }
   }
   void applyMask(int m) {
     for (int y = 0; y < size; ++y)
       for (int x = 0; x < size; ++x) {
         size_t k = at(x, y);
-        if (!function[k] && maskBit(x, y, m)) cell[k] ^= 1;
+        if (!function[k] && maskBit(x, y, m))
+          cell[k] ^= 1;
       }
   }
   int penalty() const {
@@ -475,11 +486,13 @@ struct Grid {
           if (a == b)
             ++len;
           else {
-            if (len >= 5) score += 3 + len - 5;
+            if (len >= 5)
+              score += 3 + len - 5;
             len = 1;
           }
         }
-        if (len >= 5) score += 3 + len - 5;
+        if (len >= 5)
+          score += 3 + len - 5;
         // Finder-like patterns with minimum 4 light modules on either side.
         for (int i = 0; i + 10 < size; ++i) {
           static constexpr int p1[11] = {1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0};
@@ -490,7 +503,8 @@ struct Grid {
             match1 &= (bit == static_cast<bool>(p1[j]));
             match2 &= (bit == static_cast<bool>(p2[j]));
           }
-          if (match1 || match2) score += 40;
+          if (match1 || match2)
+            score += 40;
         }
       }
     for (int y = 0; y < size - 1; ++y)
@@ -500,7 +514,8 @@ struct Grid {
           score += 3;
       }
     int black = 0;
-    for (auto c : cell) black += c != 0;
+    for (auto c : cell)
+      black += c != 0;
     const int total = size * size;
     score += (std::abs(black * 20 - total * 10) / total) * 10;
     return score;
@@ -509,14 +524,18 @@ struct Grid {
 std::vector<uint8_t> codewords(std::string_view text, int version,
                                ErrorCorrection ecc) {
   Bits bits;
-  addBits(bits, 4, 4);  // byte mode
+  addBits(bits, 4, 4); // byte mode
   addBits(bits, static_cast<unsigned>(text.size()), version <= 9 ? 8 : 16);
-  for (unsigned char ch : text) addBits(bits, ch, 8);
+  for (unsigned char ch : text)
+    addBits(bits, ch, 8);
   const int bitCap = capacity(version, ecc) * 8;
   const int remaining = bitCap - static_cast<int>(bits.size());
-  if (remaining < 0) throw std::logic_error("Invalid QR version capacity");
-  for (int i = 0; i < std::min(4, remaining); ++i) bits.push_back(0);
-  while (bits.size() % 8 != 0) bits.push_back(0);
+  if (remaining < 0)
+    throw std::logic_error("Invalid QR version capacity");
+  for (int i = 0; i < std::min(4, remaining); ++i)
+    bits.push_back(0);
+  while (bits.size() % 8 != 0)
+    bits.push_back(0);
   std::vector<uint8_t> data;
   for (size_t i = 0; i < bits.size(); i += 8) {
     uint8_t b = 0;
@@ -526,14 +545,14 @@ std::vector<uint8_t> codewords(std::string_view text, int version,
   }
   for (int i = 0; static_cast<int>(data.size()) < capacity(version, ecc); ++i)
     data.push_back(static_cast<uint8_t>((i % 2 == 0) ? 0xEC : 0x11));
-  const auto& spec = kBlocks[version - 1][static_cast<int>(ecc)];
+  const auto &spec = kBlocks[version - 1][static_cast<int>(ecc)];
   std::vector<std::vector<uint8_t>> blocks, check;
   size_t offset = 0;
   auto append = [&](int count, int total, int payload) {
     for (int b = 0; b < count; ++b) {
-      blocks.emplace_back(
-          data.begin() + static_cast<std::ptrdiff_t>(offset),
-          data.begin() + static_cast<std::ptrdiff_t>(offset + payload));
+      blocks.emplace_back(data.begin() + static_cast<std::ptrdiff_t>(offset),
+                          data.begin() +
+                              static_cast<std::ptrdiff_t>(offset + payload));
       check.push_back(reedSolomon(blocks.back(), total - payload));
       offset += static_cast<size_t>(payload);
     }
@@ -543,29 +562,31 @@ std::vector<uint8_t> codewords(std::string_view text, int version,
   std::vector<uint8_t> result;
   for (size_t j = 0; j < 255; ++j) {
     bool used = false;
-    for (const auto& block : blocks)
+    for (const auto &block : blocks)
       if (j < block.size()) {
         result.push_back(block[j]);
         used = true;
       }
-    if (!used) break;
+    if (!used)
+      break;
   }
   for (size_t j = 0; j < 255; ++j) {
     bool used = false;
-    for (const auto& block : check)
+    for (const auto &block : check)
       if (j < block.size()) {
         result.push_back(block[j]);
         used = true;
       }
-    if (!used) break;
+    if (!used)
+      break;
   }
   return result;
 }
-void put32(std::vector<uint8_t>& dst, uint32_t val) {
+void put32(std::vector<uint8_t> &dst, uint32_t val) {
   for (int shift = 24; shift >= 0; shift -= 8)
     dst.push_back(static_cast<uint8_t>(val >> shift));
 }
-uint32_t crc32(const uint8_t* data, size_t n) {
+uint32_t crc32(const uint8_t *data, size_t n) {
   uint32_t crc = 0xFFFFFFFFu;
   for (size_t i = 0; i < n; ++i) {
     crc ^= data[i];
@@ -575,15 +596,16 @@ uint32_t crc32(const uint8_t* data, size_t n) {
   }
   return crc ^ 0xFFFFFFFFu;
 }
-void chunk(std::vector<uint8_t>& dst, const char* type,
-           const std::vector<uint8_t>& bytes) {
+void chunk(std::vector<uint8_t> &dst, const char *type,
+           const std::vector<uint8_t> &bytes) {
   put32(dst, static_cast<uint32_t>(bytes.size()));
   const size_t start = dst.size();
-  for (int i = 0; i < 4; ++i) dst.push_back(static_cast<uint8_t>(type[i]));
+  for (int i = 0; i < 4; ++i)
+    dst.push_back(static_cast<uint8_t>(type[i]));
   dst.insert(dst.end(), bytes.begin(), bytes.end());
   put32(dst, crc32(dst.data() + start, 4 + bytes.size()));
 }
-}  // namespace
+} // namespace
 
 Matrix encode(std::string_view text, ErrorCorrection ecc) {
   if (text.empty())
@@ -623,7 +645,7 @@ Matrix encode(std::string_view text, ErrorCorrection ecc) {
   }
   return {version, chosen.size, bestMask, std::move(chosen.cell)};
 }
-std::string toSvg(const Matrix& qr, int border) {
+std::string toSvg(const Matrix &qr, int border) {
   if (border < 0 || border > 32)
     throw std::invalid_argument(
         "SVG quiet zone must be between 0 and 32 modules");
@@ -641,7 +663,8 @@ std::string toSvg(const Matrix& qr, int border) {
         continue;
       }
       const int start = x;
-      while (x < qr.size && qr.black(x, y)) ++x;
+      while (x < qr.size && qr.black(x, y))
+        ++x;
       result += "M" + std::to_string(start + border) + " " +
                 std::to_string(y + border) + "h" + std::to_string(x - start) +
                 "v1h-" + std::to_string(x - start) + "z";
@@ -649,7 +672,7 @@ std::string toSvg(const Matrix& qr, int border) {
   result += "\" fill=\"#000\"/>\n</svg>\n";
   return result;
 }
-std::vector<uint8_t> toPng(const Matrix& qr, int scale, int border) {
+std::vector<uint8_t> toPng(const Matrix &qr, int scale, int border) {
   if (scale < 1 || scale > 32 || border < 0 || border > 32)
     throw std::invalid_argument("PNG scale must be 1..32 and quiet zone 0..32");
   const int pixels = (qr.size + border * 2) * scale;
@@ -658,9 +681,10 @@ std::vector<uint8_t> toPng(const Matrix& qr, int scale, int border) {
       static_cast<size_t>(pixels) * (1 + bytesPerRow), 0xFF);
   for (int y = 0; y < pixels; ++y) {
     const size_t start = static_cast<size_t>(y) * (1 + bytesPerRow);
-    scanlines[start] = 0;  // PNG filter None.
+    scanlines[start] = 0; // PNG filter None.
     const int yy = y / scale - border;
-    if (yy < 0 || yy >= qr.size) continue;
+    if (yy < 0 || yy >= qr.size)
+      continue;
     for (int xx = 0; xx < qr.size; ++xx)
       if (qr.black(xx, yy)) {
         const int begin = (xx + border) * scale;
@@ -672,7 +696,7 @@ std::vector<uint8_t> toPng(const Matrix& qr, int scale, int border) {
       }
   }
   std::vector<uint8_t> zlib{
-      0x78, 0x01};  // DEFLATE uncompressed blocks, no external dependencies.
+      0x78, 0x01}; // DEFLATE uncompressed blocks, no external dependencies.
   for (size_t offset = 0; offset < scanlines.size();) {
     const size_t take = std::min<size_t>(65535, scanlines.size() - offset);
     const bool final = (offset + take == scanlines.size());
@@ -698,10 +722,10 @@ std::vector<uint8_t> toPng(const Matrix& qr, int scale, int border) {
   std::vector<uint8_t> ihdr;
   put32(ihdr, static_cast<uint32_t>(pixels));
   put32(ihdr, static_cast<uint32_t>(pixels));
-  ihdr.insert(ihdr.end(), {1, 0, 0, 0, 0});  // grayscale 1-bit, no interlace
+  ihdr.insert(ihdr.end(), {1, 0, 0, 0, 0}); // grayscale 1-bit, no interlace
   chunk(png, "IHDR", ihdr);
   chunk(png, "IDAT", zlib);
   chunk(png, "IEND", {});
   return png;
 }
-}  // namespace dodevqr
+} // namespace dodevqr

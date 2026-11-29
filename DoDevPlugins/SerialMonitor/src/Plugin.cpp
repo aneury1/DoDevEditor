@@ -9,7 +9,8 @@ class Serial final : public Plugin {
   }
   dodev::Json profile() {
     auto j = dodev::Json::object();
-    if (ctx_->metadata("workspace.path").empty()) return j;
+    if (ctx_->metadata("workspace.path").empty())
+      return j;
     auto path = pathFromUtf8(
         ctx_->storagePath(StorageScope::Workspace, "profile", "json"));
     std::ifstream f(path);
@@ -30,17 +31,18 @@ class Serial final : public Plugin {
     std::ofstream f(pathFromUtf8(
         ctx_->storagePath(StorageScope::Workspace, "profile", "json")));
     f << j.dump(2);
-    if (!f) throw std::runtime_error("Cannot save profile");
+    if (!f)
+      throw std::runtime_error("Cannot save profile");
   }
 
- public:
-  void registerSettings(Context& c) override {
+public:
+  void registerSettings(Context &c) override {
     c.setting("baud", "Default baud", "string", "115200");
     c.setting("administrator", "Capture as administrator (Polkit)", "bool",
               "false");
     c.setting("helper", "Privileged helper executable", "string", "");
   }
-  void registerCommands(Context& c) override {
+  void registerCommands(Context &c) override {
     c.command("serial.profile.save", "Save workspace profile",
               [this](ViewId v) { saveProfile(v); });
     c.command("serial.open", "Serial Monitor",
@@ -54,7 +56,8 @@ class Serial final : public Plugin {
       o.privilegedHelper = ctx_->getSetting("helper");
       auto session = std::make_unique<dodev::serial::CaptureSession>();
       std::string err;
-      if (!session->start(o, &err)) throw std::runtime_error(err);
+      if (!session->start(o, &err))
+        throw std::runtime_error(err);
       auto tab = ctx_->open("serial.capture", OpenMode::NewInstance);
       sessions.emplace(tab, std::move(session));
       ctx_->setValue(tab, "port", o.port);
@@ -75,8 +78,8 @@ class Serial final : public Plugin {
       writeFile(ctx_->value(v, "filename"), sessions.at(v)->exportText());
     });
   }
-  void registerMenus(Context& c) override { c.menu("Tools", "serial.open"); }
-  void registerWorkspace(Context& c) override {
+  void registerMenus(Context &c) override { c.menu("Tools", "serial.open"); }
+  void registerWorkspace(Context &c) override {
     c.factory("serial.workspace", "Serial Monitor", ViewLocation::Workspace,
               [this](ViewId v) {
                 auto settings = profile();
@@ -90,7 +93,7 @@ class Serial final : public Plugin {
                              "serial.profile.save");
               });
   }
-  void registerEditor(Context& c) override {
+  void registerEditor(Context &c) override {
     c.factory("serial.capture", "Serial Capture", ViewLocation::Editor,
               [this](ViewId v) {
                 ctx_->textViewer(v, "port", "");
@@ -103,7 +106,7 @@ class Serial final : public Plugin {
                 ctx_->button(v, "export", "Export text", "serial.export");
               });
   }
-  void registerEvents(Context& c) override {
+  void registerEvents(Context &c) override {
     c.subscribe("view.closed",
                 [this](auto, auto id) { sessions.erase(std::stoull(id)); });
     c.subscribe("workspace.closed", [this](auto, auto) { sessions.clear(); });

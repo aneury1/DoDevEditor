@@ -1,5 +1,4 @@
 #include "SerialMonitor.h"
-
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -22,23 +21,25 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
-extern char** environ;
+extern char **environ;
 #endif
 
 namespace dodev::serial {
 namespace {
 std::string lower(std::string s) {
-  for (auto& c : s)
+  for (auto &c : s)
     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return s;
 }
-std::string systemError(const std::string& prefix) {
+std::string systemError(const std::string &prefix) {
   return prefix + ": " + std::strerror(errno);
 }
 std::string renderByte(unsigned char c) {
-  if (c == '\t') return "\t";
-  if (c >= 32 && c != 127) return std::string(1, static_cast<char>(c));
-  static const char* hex = "0123456789ABCDEF";
+  if (c == '\t')
+    return "\t";
+  if (c >= 32 && c != 127)
+    return std::string(1, static_cast<char>(c));
+  static const char *hex = "0123456789ABCDEF";
   std::string s = "\\x00";
   s[2] = hex[c >> 4];
   s[3] = hex[c & 15];
@@ -47,32 +48,32 @@ std::string renderByte(unsigned char c) {
 #ifndef _WIN32
 speed_t baudValue(int baud) {
   switch (baud) {
-    case 1200:
-      return B1200;
-    case 2400:
-      return B2400;
-    case 4800:
-      return B4800;
-    case 9600:
-      return B9600;
-    case 19200:
-      return B19200;
-    case 38400:
-      return B38400;
-    case 57600:
-      return B57600;
-    case 115200:
-      return B115200;
+  case 1200:
+    return B1200;
+  case 2400:
+    return B2400;
+  case 4800:
+    return B4800;
+  case 9600:
+    return B9600;
+  case 19200:
+    return B19200;
+  case 38400:
+    return B38400;
+  case 57600:
+    return B57600;
+  case 115200:
+    return B115200;
 #ifdef B230400
-    case 230400:
-      return B230400;
+  case 230400:
+    return B230400;
 #endif
 #ifdef B460800
-    case 460800:
-      return B460800;
+  case 460800:
+    return B460800;
 #endif
-    default:
-      return 0;
+  default:
+    return 0;
   }
 }
 struct PortFd {
@@ -81,35 +82,41 @@ struct PortFd {
   bool restore = false;
   ~PortFd() {
     if (fd >= 0) {
-      if (restore) tcsetattr(fd, TCSANOW, &old);
+      if (restore)
+        tcsetattr(fd, TCSANOW, &old);
       close(fd);
     }
   }
 };
-int openPort(const PortOptions& options, PortFd& handle, std::string* error) {
+int openPort(const PortOptions &options, PortFd &handle, std::string *error) {
   struct stat st{};
   if (stat(options.port.c_str(), &st) != 0) {
-    if (error) *error = systemError("Cannot inspect serial port");
+    if (error)
+      *error = systemError("Cannot inspect serial port");
     return -1;
   }
   if (!S_ISCHR(st.st_mode)) {
-    if (error) *error = "Not a character device: " + options.port;
+    if (error)
+      *error = "Not a character device: " + options.port;
     errno = ENOTTY;
     return -1;
   }
   handle.fd =
       open(options.port.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
   if (handle.fd < 0) {
-    if (error) *error = systemError("Cannot open serial port");
+    if (error)
+      *error = systemError("Cannot open serial port");
     return -1;
   }
   if (!isatty(handle.fd)) {
-    if (error) *error = "Device is not a serial TTY";
+    if (error)
+      *error = "Device is not a serial TTY";
     errno = ENOTTY;
     return -1;
   }
   if (tcgetattr(handle.fd, &handle.old) < 0) {
-    if (error) *error = systemError("tcgetattr failed");
+    if (error)
+      *error = systemError("tcgetattr failed");
     return -1;
   }
   handle.restore = true;
@@ -119,51 +126,61 @@ int openPort(const PortOptions& options, PortFd& handle, std::string* error) {
   t.c_cflag |= options.dataBits == 7 ? CS7 : CS8;
   t.c_cflag |= CLOCAL | CREAD;
   t.c_cflag &= ~(PARENB | PARODD | CSTOPB);
-  if (options.stopBits == 2) t.c_cflag |= CSTOPB;
-  if (options.parity == 'E') t.c_cflag |= PARENB;
-  if (options.parity == 'O') t.c_cflag |= PARENB | PARODD;
+  if (options.stopBits == 2)
+    t.c_cflag |= CSTOPB;
+  if (options.parity == 'E')
+    t.c_cflag |= PARENB;
+  if (options.parity == 'O')
+    t.c_cflag |= PARENB | PARODD;
   t.c_cc[VMIN] = 0;
   t.c_cc[VTIME] = 1;
   if (cfsetispeed(&t, baudValue(options.baud)) != 0 ||
       cfsetospeed(&t, baudValue(options.baud)) != 0 ||
       tcsetattr(handle.fd, TCSANOW, &t) != 0) {
-    if (error) *error = systemError("Could not configure serial port");
+    if (error)
+      *error = systemError("Could not configure serial port");
     return -1;
   }
   return handle.fd;
 }
 #endif
-}  // namespace
+} // namespace
 CaptureSession::~CaptureSession() { stop(); }
-bool CaptureSession::validatePort(const std::string& port, std::string* error) {
+bool CaptureSession::validatePort(const std::string &port, std::string *error) {
   if (port.empty() || port.size() > 260 ||
       port.find('\0') != std::string::npos ||
       port.find('\n') != std::string::npos) {
-    if (error) *error = "Serial port name is empty or invalid";
+    if (error)
+      *error = "Serial port name is empty or invalid";
     return false;
   }
 #ifndef _WIN32
   // The privileged helper is deliberately restricted to devices under /dev.
   if (port.rfind("/dev/", 0) != 0 || port.find("/../") != std::string::npos) {
-    if (error) *error = "Linux serial port must be under /dev/";
+    if (error)
+      *error = "Linux serial port must be under /dev/";
     return false;
   }
 #endif
   return true;
 }
-bool CaptureSession::validateOptions(const PortOptions& options,
-                                     std::string* error) {
-  if (!validatePort(options.port, error)) return false;
+bool CaptureSession::validateOptions(const PortOptions &options,
+                                     std::string *error) {
+  if (!validatePort(options.port, error))
+    return false;
   if (options.dataBits != 7 && options.dataBits != 8) {
-    if (error) *error = "Data bits must be 7 or 8";
+    if (error)
+      *error = "Data bits must be 7 or 8";
     return false;
   }
   if (options.stopBits != 1 && options.stopBits != 2) {
-    if (error) *error = "Stop bits must be 1 or 2";
+    if (error)
+      *error = "Stop bits must be 1 or 2";
     return false;
   }
   if (options.parity != 'N' && options.parity != 'E' && options.parity != 'O') {
-    if (error) *error = "Parity must be N, E, or O";
+    if (error)
+      *error = "Parity must be N, E, or O";
     return false;
   }
 #ifdef _WIN32
@@ -174,24 +191,26 @@ bool CaptureSession::validateOptions(const PortOptions& options,
 #else
   if (baudValue(options.baud) == 0) {
 #endif
-    if (error) *error = "Unsupported baud rate";
+    if (error)
+      *error = "Unsupported baud rate";
     return false;
   }
   return true;
 }
-bool CaptureSession::setFilter(FilterMode mode, const std::string& pattern,
-                               bool sensitive, std::string* error) {
+bool CaptureSession::setFilter(FilterMode mode, const std::string &pattern,
+                               bool sensitive, std::string *error) {
   if (pattern.size() > 2048) {
-    if (error) *error = "Filter pattern too long";
+    if (error)
+      *error = "Filter pattern too long";
     return false;
   }
   std::regex compiled;
   if (mode == FilterMode::Regex) {
     try {
-      compiled = std::regex(
-          pattern, sensitive ? std::regex::ECMAScript
-                             : std::regex::ECMAScript | std::regex::icase);
-    } catch (const std::regex_error& e) {
+      compiled = std::regex(pattern, sensitive ? std::regex::ECMAScript
+                                               : std::regex::ECMAScript |
+                                                     std::regex::icase);
+    } catch (const std::regex_error &e) {
       if (error)
         *error = std::string("Invalid regular expression: ") + e.what();
       return false;
@@ -204,10 +223,13 @@ bool CaptureSession::setFilter(FilterMode mode, const std::string& pattern,
   regex_ = std::move(compiled);
   return true;
 }
-bool CaptureSession::matchingUnlocked(const std::string& line) const {
-  if (filterMode_ == FilterMode::All || pattern_.empty()) return true;
-  if (filterMode_ == FilterMode::Regex) return std::regex_search(line, regex_);
-  if (caseSensitive_) return line.find(pattern_) != std::string::npos;
+bool CaptureSession::matchingUnlocked(const std::string &line) const {
+  if (filterMode_ == FilterMode::All || pattern_.empty())
+    return true;
+  if (filterMode_ == FilterMode::Regex)
+    return std::regex_search(line, regex_);
+  if (caseSensitive_)
+    return line.find(pattern_) != std::string::npos;
   return lower(line).find(lower(pattern_)) != std::string::npos;
 }
 void CaptureSession::appendLineUnlocked(std::string line) {
@@ -218,7 +240,7 @@ void CaptureSession::appendLineUnlocked(std::string line) {
   lines_.push_back(std::move(line));
   ++received_;
 }
-void CaptureSession::appendBytes(const unsigned char* data, std::size_t size) {
+void CaptureSession::appendBytes(const unsigned char *data, std::size_t size) {
   std::lock_guard<std::mutex> lock(mutex_);
   for (std::size_t i = 0; i < size; ++i) {
     const auto c = data[i];
@@ -227,7 +249,8 @@ void CaptureSession::appendBytes(const unsigned char* data, std::size_t size) {
       pending_.clear();
       continue;
     }
-    if (c == '\r') continue;
+    if (c == '\r')
+      continue;
     pending_ += renderByte(c);
     if (pending_.size() > 16384) {
       appendLineUnlocked(pending_ + " [fragment]");
@@ -247,17 +270,19 @@ Snapshot CaptureSession::snapshot(bool matched, std::size_t maxLines) const {
   result.dropped = dropped_;
   result.running = running_.load();
   std::deque<std::string> visible;
-  for (const auto& line : lines_) {
+  for (const auto &line : lines_) {
     if (!matched || matchingUnlocked(line)) {
-      if (visible.size() >= maxLines) visible.pop_front();
+      if (visible.size() >= maxLines)
+        visible.pop_front();
       visible.push_back(line);
     }
   }
   if (!pending_.empty() && (!matched || matchingUnlocked(pending_))) {
-    if (visible.size() >= maxLines) visible.pop_front();
+    if (visible.size() >= maxLines)
+      visible.pop_front();
     visible.push_back(pending_);
   }
-  for (const auto& line : visible) {
+  for (const auto &line : visible) {
     result.output += line;
     result.output += '\n';
   }
@@ -266,7 +291,7 @@ Snapshot CaptureSession::snapshot(bool matched, std::size_t maxLines) const {
 std::string CaptureSession::exportText(bool matched) const {
   std::string output;
   std::lock_guard<std::mutex> lock(mutex_);
-  for (const auto& line : lines_)
+  for (const auto &line : lines_)
     if (!matched || matchingUnlocked(line)) {
       output += line;
       output += '\n';
@@ -277,17 +302,20 @@ std::string CaptureSession::exportText(bool matched) const {
   }
   return output;
 }
-bool CaptureSession::sendBytes(const std::string& bytes, std::string* error) {
-  if (bytes.empty()) return true;
+bool CaptureSession::sendBytes(const std::string &bytes, std::string *error) {
+  if (bytes.empty())
+    return true;
   if (bytes.size() > 65536) {
-    if (error) *error = "Serial TX limit is 64 KiB per send";
+    if (error)
+      *error = "Serial TX limit is 64 KiB per send";
     return false;
   }
   std::lock_guard<std::mutex> lock(txMutex_);
 #ifdef _WIN32
   auto h = reinterpret_cast<HANDLE>(activeHandle_);
   if (!h) {
-    if (error) *error = "Serial port is not connected";
+    if (error)
+      *error = "Serial port is not connected";
     return false;
   }
   DWORD done = 0;
@@ -301,7 +329,8 @@ bool CaptureSession::sendBytes(const std::string& bytes, std::string* error) {
 #else
   const int fd = activeFd_ >= 0 ? activeFd_ : polkitInputFd_;
   if (fd < 0) {
-    if (error) *error = "Serial port not connected / awaiting authorization";
+    if (error)
+      *error = "Serial port not connected / awaiting authorization";
     return false;
   }
   std::size_t offset = 0;
@@ -311,14 +340,17 @@ bool CaptureSession::sendBytes(const std::string& bytes, std::string* error) {
       offset += static_cast<std::size_t>(n);
       continue;
     }
-    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && errno == EINTR)
+      continue;
     if (n < 0 && errno == EAGAIN) {
       pollfd p{};
       p.fd = fd;
       p.events = POLLOUT;
-      if (poll(&p, 1, 200) > 0) continue;
+      if (poll(&p, 1, 200) > 0)
+        continue;
     }
-    if (error) *error = systemError("Serial TX failed");
+    if (error)
+      *error = systemError("Serial TX failed");
     return false;
   }
 #endif
@@ -331,27 +363,29 @@ void CaptureSession::clear() {
   received_ = 0;
   dropped_ = 0;
 }
-bool CaptureSession::start(const PortOptions& options, std::string* error) {
-  if (!validateOptions(options, error)) return false;
+bool CaptureSession::start(const PortOptions &options, std::string *error) {
+  if (!validateOptions(options, error))
+    return false;
 #ifdef _WIN32
   if (options.captureAsAdministrator) {
     if (error)
-      *error =
-          "Per-session administrator capture requires Linux Polkit; on Windows "
-          "use an authorized serial device";
+      *error = "Per-session administrator capture requires Linux Polkit; on "
+               "Windows use an authorized serial device";
     return false;
   }
 #endif
-  if (thread_.joinable()) stop();
+  if (thread_.joinable())
+    stop();
   requestedStop_ = false;
   running_ = true;
   setStatus("Connecting to " + options.port + " @ " +
             std::to_string(options.baud));
   try {
     thread_ = std::thread(&CaptureSession::worker, this, options);
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     running_ = false;
-    if (error) *error = e.what();
+    if (error)
+      *error = e.what();
     return false;
   }
   return true;
@@ -360,9 +394,11 @@ void CaptureSession::stop() {
   requestedStop_ = true;
 #ifndef _WIN32
   const int pid = helperPid_.load();
-  if (pid > 0) kill(pid, SIGTERM);
+  if (pid > 0)
+    kill(pid, SIGTERM);
 #endif
-  if (thread_.joinable()) thread_.join();
+  if (thread_.joinable())
+    thread_.join();
   running_ = false;
 }
 void CaptureSession::worker(PortOptions options) {
@@ -377,9 +413,10 @@ void CaptureSession::worker(PortOptions options) {
   running_ = false;
 }
 #ifdef _WIN32
-void CaptureSession::readDirect(const PortOptions& options) {
+void CaptureSession::readDirect(const PortOptions &options) {
   std::string port = options.port;
-  if (port.rfind("\\\\.\\", 0) != 0) port = "\\\\.\\" + port;
+  if (port.rfind("\\\\.\\", 0) != 0)
+    port = "\\\\.\\" + port;
   HANDLE h = CreateFileA(port.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr,
                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) {
@@ -424,17 +461,19 @@ void CaptureSession::readDirect(const PortOptions& options) {
                 std::to_string(GetLastError()) + ")");
       break;
     }
-    if (got) appendBytes(buf, got);
+    if (got)
+      appendBytes(buf, got);
   }
   {
     std::lock_guard<std::mutex> lock(txMutex_);
     activeHandle_ = nullptr;
     CloseHandle(h);
   }
-  if (requestedStop_) setStatus("Stopped");
+  if (requestedStop_)
+    setStatus("Stopped");
 }
 #else
-void CaptureSession::readDirect(const PortOptions& options) {
+void CaptureSession::readDirect(const PortOptions &options) {
   if (options.captureAsAdministrator) {
     readViaPolkit(options);
     return;
@@ -449,9 +488,8 @@ void CaptureSession::readDirect(const PortOptions& options) {
       return;
     }
     if (errno == EACCES)
-      error +=
-          ". Enable Polkit authorization or request membership in the device's "
-          "serial group (often dialout)";
+      error += ". Enable Polkit authorization or request membership in the "
+               "device's serial group (often dialout)";
     setStatus(error);
     return;
   }
@@ -466,11 +504,13 @@ void CaptureSession::readDirect(const PortOptions& options) {
     pfd.events = POLLIN;
     const int n = poll(&pfd, 1, 150);
     if (n < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       setStatus(systemError("poll failed"));
       break;
     }
-    if (n == 0) continue;
+    if (n == 0)
+      continue;
     if (pfd.revents & (POLLERR | POLLNVAL)) {
       setStatus("Serial device error/disconnect");
       break;
@@ -494,15 +534,15 @@ void CaptureSession::readDirect(const PortOptions& options) {
     std::lock_guard<std::mutex> lock(txMutex_);
     activeFd_ = -1;
   }
-  if (requestedStop_) setStatus("Stopped");
+  if (requestedStop_)
+    setStatus("Stopped");
 }
-void CaptureSession::readViaPolkit(const PortOptions& options) {
+void CaptureSession::readViaPolkit(const PortOptions &options) {
   namespace fs = std::filesystem;
   if (options.privilegedHelper.empty() ||
       !fs::is_regular_file(fs::u8path(options.privilegedHelper))) {
-    setStatus(
-        "Polkit helper missing; install dodev-serial-reader-helper next to "
-        "DoDevEditor");
+    setStatus("Polkit helper missing; install dodev-serial-reader-helper next "
+              "to DoDevEditor");
     return;
   }
   int pipes[2], inputPipes[2];
@@ -522,14 +562,14 @@ void CaptureSession::readViaPolkit(const PortOptions& options) {
   const std::string bits = std::to_string(options.dataBits);
   const std::string stops = std::to_string(options.stopBits);
   const std::string parity(1, options.parity);
-  std::vector<char*> args = {
-      const_cast<char*>("pkexec"),
-      const_cast<char*>(options.privilegedHelper.c_str()),
-      const_cast<char*>(options.port.c_str()),
-      const_cast<char*>(baud.c_str()),
-      const_cast<char*>(bits.c_str()),
-      const_cast<char*>(stops.c_str()),
-      const_cast<char*>(parity.c_str()),
+  std::vector<char *> args = {
+      const_cast<char *>("pkexec"),
+      const_cast<char *>(options.privilegedHelper.c_str()),
+      const_cast<char *>(options.port.c_str()),
+      const_cast<char *>(baud.c_str()),
+      const_cast<char *>(bits.c_str()),
+      const_cast<char *>(stops.c_str()),
+      const_cast<char *>(parity.c_str()),
       nullptr};
   posix_spawn_file_actions_t actions{};
   posix_spawn_file_actions_init(&actions);
@@ -567,7 +607,8 @@ void CaptureSession::readViaPolkit(const PortOptions& options) {
     pfd.fd = pipes[0];
     pfd.events = POLLIN;
     const int n = poll(&pfd, 1, 150);
-    if (n < 0 && errno != EINTR) break;
+    if (n < 0 && errno != EINTR)
+      break;
     if (n > 0 && (pfd.revents & POLLIN)) {
       unsigned char buf[2048];
       ssize_t k = read(pipes[0], buf, sizeof(buf));
@@ -576,7 +617,8 @@ void CaptureSession::readViaPolkit(const PortOptions& options) {
       else if (k == 0)
         break;
     }
-    if (n > 0 && (pfd.revents & (POLLHUP | POLLERR))) break;
+    if (n > 0 && (pfd.revents & (POLLHUP | POLLERR)))
+      break;
   }
   close(pipes[0]);
   {
@@ -586,7 +628,8 @@ void CaptureSession::readViaPolkit(const PortOptions& options) {
       polkitInputFd_ = -1;
     }
   }
-  if (requestedStop_) kill(pid, SIGTERM);
+  if (requestedStop_)
+    kill(pid, SIGTERM);
   int status = 0;
   while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
   }
@@ -601,19 +644,21 @@ void CaptureSession::readViaPolkit(const PortOptions& options) {
               ")");
 }
 #endif
-int CaptureSession::runReaderToStdout(const PortOptions& options,
-                                      std::string* error) {
-  if (!validateOptions(options, error)) return 2;
+int CaptureSession::runReaderToStdout(const PortOptions &options,
+                                      std::string *error) {
+  if (!validateOptions(options, error))
+    return 2;
 #ifndef _WIN32
   // Accept only real character devices under /dev. Never run commands or open
   // arbitrary files as root.
   char resolved[4096]{};
   if (!realpath(options.port.c_str(), resolved)) {
-    if (error) *error = "Cannot resolve privileged serial device";
+    if (error)
+      *error = "Cannot resolve privileged serial device";
     return 2;
   }
   const std::string canonical(resolved);
-  const auto allowed = [&](const char* prefix) {
+  const auto allowed = [&](const char *prefix) {
     return canonical.rfind(prefix, 0) == 0;
   };
   if (!(allowed("/dev/ttyUSB") || allowed("/dev/ttyACM") ||
@@ -624,11 +669,13 @@ int CaptureSession::runReaderToStdout(const PortOptions& options,
     return 2;
   }
   PortFd handle;
-  if (openPort(options, handle, error) < 0) return 3;
+  if (openPort(options, handle, error) < 0)
+    return 3;
   // Bidirectional transport: output goes to stdout, host keyboard input comes
   // from stdin. The helper cannot execute commands and only opens TTY devices.
   int flags = fcntl(STDIN_FILENO, F_GETFL, 0);
-  if (flags >= 0) fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK);
+  if (flags >= 0)
+    fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK);
   unsigned char data[2048];
   bool inputOpen = true;
   for (;;) {
@@ -639,19 +686,22 @@ int CaptureSession::runReaderToStdout(const PortOptions& options,
     fds[1].events = POLLIN;
     const int ready = poll(fds, 2, 150);
     if (ready < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       return 5;
     }
-    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) return 0;
+    if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))
+      return 0;
     if (fds[0].revents & POLLIN) {
       const ssize_t got = read(handle.fd, data, sizeof(data));
       if (got > 0) {
-        const unsigned char* p = data;
+        const unsigned char *p = data;
         ssize_t left = got;
         while (left > 0) {
           const auto n = write(STDOUT_FILENO, p, static_cast<size_t>(left));
           if (n < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR)
+              continue;
             return 4;
           }
           p += n;
@@ -683,10 +733,12 @@ int CaptureSession::runReaderToStdout(const PortOptions& options,
         }
       }
     }
-    if (fds[1].revents & (POLLHUP | POLLERR)) inputOpen = false;
+    if (fds[1].revents & (POLLHUP | POLLERR))
+      inputOpen = false;
   }
 #else
-  if (error) *error = "Polkit helper is only needed on Linux/macOS";
+  if (error)
+    *error = "Polkit helper is only needed on Linux/macOS";
   return 2;
 #endif
 }
@@ -702,9 +754,10 @@ std::vector<std::string> CaptureSession::availablePorts() {
 #else
   namespace fs = std::filesystem;
   std::error_code ec;
-  for (const auto& root : {"/dev", "/dev/serial/by-id"}) {
-    if (!fs::is_directory(root, ec)) continue;
-    for (const auto& f : fs::directory_iterator(
+  for (const auto &root : {"/dev", "/dev/serial/by-id"}) {
+    if (!fs::is_directory(root, ec))
+      continue;
+    for (const auto &f : fs::directory_iterator(
              root, fs::directory_options::skip_permission_denied, ec)) {
       const auto name = f.path().filename().string();
       if (std::string(root) == "/dev" &&
@@ -720,4 +773,4 @@ std::vector<std::string> CaptureSession::availablePorts() {
   result.erase(std::unique(result.begin(), result.end()), result.end());
   return result;
 }
-}  // namespace dodev::serial
+} // namespace dodev::serial

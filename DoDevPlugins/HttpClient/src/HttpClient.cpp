@@ -1,11 +1,9 @@
 #include "HttpClient.h"
-
-#include <curl/curl.h>
-#include <sqlite3.h>
-
 #include <algorithm>
 #include <cctype>
+#include <curl/curl.h>
 #include <memory>
+#include <sqlite3.h>
 #include <sstream>
 #include <stdexcept>
 namespace dodev::http {
@@ -20,12 +18,12 @@ struct CurlGlobal {
 };
 void init() { static CurlGlobal global; }
 struct Buffer {
-  std::string* target;
+  std::string *target;
   size_t max;
   bool exceeded = false;
 };
-size_t append(char* p, size_t s, size_t n, void* d) {
-  auto& b = *static_cast<Buffer*>(d);
+size_t append(char *p, size_t s, size_t n, void *d) {
+  auto &b = *static_cast<Buffer *>(d);
   if (s && n > b.max / s) {
     b.exceeded = true;
     return 0;
@@ -40,13 +38,13 @@ size_t append(char* p, size_t s, size_t n, void* d) {
 }
 struct Progress {
   Cancelled fn;
-  void* data;
+  void *data;
 };
-int progress(void* d, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-  auto& p = *static_cast<Progress*>(d);
+int progress(void *d, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+  auto &p = *static_cast<Progress *>(d);
   return p.fn && p.fn(p.data) ? 1 : 0;
 }
-bool token(const std::string& s) {
+bool token(const std::string &s) {
   return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) {
     return std::isalnum(c) ||
            std::string("!#$%&'*+-.^_`|~").find(c) != std::string::npos;
@@ -54,9 +52,9 @@ bool token(const std::string& s) {
 }
 // Preserve valid UTF-8 for text rendering; escape invalid bytes/control
 // characters.
-std::string display(const std::string& s) {
+std::string display(const std::string &s) {
   std::string out;
-  const char* hex = "0123456789ABCDEF";
+  const char *hex = "0123456789ABCDEF";
   auto escape = [&](unsigned char c) {
     out += "\\x";
     out += hex[c >> 4];
@@ -95,8 +93,8 @@ std::string display(const std::string& s) {
   return out;
 }
 struct Db {
-  sqlite3* db = nullptr;
-  explicit Db(const std::filesystem::path& p) {
+  sqlite3 *db = nullptr;
+  explicit Db(const std::filesystem::path &p) {
     std::filesystem::create_directories(p.parent_path());
     if (sqlite3_open_v2(p.u8string().c_str(), &db,
                         SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE,
@@ -107,34 +105,34 @@ struct Db {
     }
     sqlite3_busy_timeout(db, 3000);
     try {
-      exec(
-          "CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY "
-          "AUTOINCREMENT, date TEXT NOT NULL DEFAULT "
-          "(strftime('%Y-%m-%dT%H:%M:%fZ','now')), method TEXT, url TEXT, "
-          "status TEXT, detail TEXT)");
+      exec("CREATE TABLE IF NOT EXISTS requests(id INTEGER PRIMARY KEY "
+           "AUTOINCREMENT, date TEXT NOT NULL DEFAULT "
+           "(strftime('%Y-%m-%dT%H:%M:%fZ','now')), method TEXT, url TEXT, "
+           "status TEXT, detail TEXT)");
     } catch (...) {
       sqlite3_close(db);
       throw;
     }
   }
   ~Db() { sqlite3_close(db); }
-  void exec(const char* sql) {
+  void exec(const char *sql) {
     if (sqlite3_exec(db, sql, nullptr, nullptr, nullptr) != SQLITE_OK)
       throw std::runtime_error(sqlite3_errmsg(db));
   }
 };
 struct Stmt {
-  sqlite3_stmt* s = nullptr;
-  Db& d;
-  Stmt(Db& db, const char* sql) : d(db) {
+  sqlite3_stmt *s = nullptr;
+  Db &d;
+  Stmt(Db &db, const char *sql) : d(db) {
     if (sqlite3_prepare_v2(d.db, sql, -1, &s, nullptr) != SQLITE_OK)
       throw std::runtime_error(sqlite3_errmsg(d.db));
   }
   ~Stmt() { sqlite3_finalize(s); }
   void check(int rc) {
-    if (rc != SQLITE_OK) throw std::runtime_error(sqlite3_errmsg(d.db));
+    if (rc != SQLITE_OK)
+      throw std::runtime_error(sqlite3_errmsg(d.db));
   }
-  void text(int i, const std::string& v) {
+  void text(int i, const std::string &v) {
     check(sqlite3_bind_text(s, i, v.data(), static_cast<int>(v.size()),
                             SQLITE_TRANSIENT));
   }
@@ -145,7 +143,7 @@ struct Stmt {
   }
   std::string str(int i) {
     auto p = sqlite3_column_text(s, i);
-    return p ? std::string(reinterpret_cast<const char*>(p),
+    return p ? std::string(reinterpret_cast<const char *>(p),
                            sqlite3_column_bytes(s, i))
              : "";
   }
@@ -153,8 +151,8 @@ struct Stmt {
     return {sqlite3_column_int64(s, 0), str(1), str(2), str(3), str(4), str(5)};
   }
 };
-}  // namespace
-std::string safeUrl(const std::string& url) {
+} // namespace
+std::string safeUrl(const std::string &url) {
   auto i = url.find("://");
   if (i == std::string::npos ||
       !(url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0) ||
@@ -163,10 +161,11 @@ std::string safeUrl(const std::string& url) {
     return "[invalid URL]";
   auto end = url.find_first_of("/?#", i + 3);
   auto origin = url.substr(0, end);
-  if (origin.find('@') != std::string::npos) return "[URL with credentials]";
+  if (origin.find('@') != std::string::npos)
+    return "[URL with credentials]";
   return origin;
 }
-Response send(const Request& r, Cancelled cancel, void* data) {
+Response send(const Request &r, Cancelled cancel, void *data) {
   Response res;
   try {
     init();
@@ -183,22 +182,26 @@ Response send(const Request& r, Cancelled cancel, void* data) {
       throw std::runtime_error("HEAD requests cannot contain a body");
     std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> c(curl_easy_init(),
                                                           curl_easy_cleanup);
-    if (!c) throw std::runtime_error("curl_easy_init failed");
-    curl_slist* raw = nullptr;
+    if (!c)
+      throw std::runtime_error("curl_easy_init failed");
+    curl_slist *raw = nullptr;
     std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> list(
         nullptr, curl_slist_free_all);
     std::istringstream input(r.headers);
     std::string line;
     while (std::getline(input, line)) {
-      if (!line.empty() && line.back() == '\r') line.pop_back();
-      if (line.empty()) continue;
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+      if (line.empty())
+        continue;
       auto colon = line.find(':');
       if (colon == std::string::npos || !token(line.substr(0, colon)) ||
           line.find('\r') != std::string::npos ||
           line.find('\0') != std::string::npos)
         throw std::runtime_error("Headers must use Name: Value, one per line");
-      auto* next = curl_slist_append(raw, line.c_str());
-      if (!next) throw std::bad_alloc();
+      auto *next = curl_slist_append(raw, line.c_str());
+      if (!next)
+        throw std::bad_alloc();
       list.release();
       raw = next;
       list.reset(raw);
@@ -250,12 +253,12 @@ Response send(const Request& r, Cancelled cancel, void* data) {
                       : (code == CURLE_ABORTED_BY_CALLBACK
                              ? "Cancelled"
                              : (err[0] ? err : curl_easy_strerror(code)));
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     res.error = e.what();
   }
   return res;
 }
-std::string report(const Request& r, const Response& s) {
+std::string report(const Request &r, const Response &s) {
   std::ostringstream o;
   o << "REQUEST\n"
     << display(r.method) << " " << display(r.url)
@@ -264,14 +267,15 @@ std::string report(const Request& r, const Response& s) {
     << display(r.body) << "\n\nRESPONSE\nStatus: " << s.status
     << "\nElapsed: " << s.elapsed * 1000 << " ms\nBody bytes: " << s.body.size()
     << "\n";
-  if (!s.error.empty()) o << "Error: " << display(s.error) << "\n";
+  if (!s.error.empty())
+    o << "Error: " << display(s.error) << "\n";
   o << "\nResponse headers\n"
     << display(s.headers) << "\n\nResponse body\n"
     << display(s.body);
   return o.str();
 }
-void remember(const std::filesystem::path& p, const Request& r,
-              const Response& s, bool full, int limit) {
+void remember(const std::filesystem::path &p, const Request &r,
+              const Response &s, bool full, int limit) {
   Db db(p);
   db.exec("BEGIN IMMEDIATE");
   Stmt insert(db,
@@ -281,25 +285,27 @@ void remember(const std::filesystem::path& p, const Request& r,
   insert.text(3, s.error.empty() ? std::to_string(s.status) : "Error");
   insert.text(4, full ? report(r, s) : "");
   insert.done();
-  Stmt prune(db,
-             "DELETE FROM requests WHERE id NOT IN (SELECT id FROM requests "
-             "ORDER BY id DESC LIMIT ?)");
+  Stmt prune(db, "DELETE FROM requests WHERE id NOT IN (SELECT id FROM "
+                 "requests ORDER BY id DESC LIMIT ?)");
   prune.number(1, std::clamp(limit, 1, 1000));
   prune.done();
   db.exec("COMMIT");
 }
-std::vector<Entry> history(const std::filesystem::path& p) {
-  if (!std::filesystem::exists(p)) return {};
+std::vector<Entry> history(const std::filesystem::path &p) {
+  if (!std::filesystem::exists(p))
+    return {};
   Db db(p);
   Stmt q(db,
          "SELECT id,date,method,url,status,'' FROM requests ORDER BY id DESC");
   std::vector<Entry> out;
   int rc;
-  while ((rc = sqlite3_step(q.s)) == SQLITE_ROW) out.push_back(q.entry());
-  if (rc != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(db.db));
+  while ((rc = sqlite3_step(q.s)) == SQLITE_ROW)
+    out.push_back(q.entry());
+  if (rc != SQLITE_DONE)
+    throw std::runtime_error(sqlite3_errmsg(db.db));
   return out;
 }
-Entry lookup(const std::filesystem::path& p, long long id) {
+Entry lookup(const std::filesystem::path &p, long long id) {
   Db db(p);
   Stmt q(db,
          "SELECT id,date,method,url,status,detail FROM requests WHERE id=?");
@@ -308,9 +314,10 @@ Entry lookup(const std::filesystem::path& p, long long id) {
     throw std::runtime_error("History entry no longer exists");
   return q.entry();
 }
-void clear(const std::filesystem::path& p) {
-  if (!std::filesystem::exists(p)) return;
+void clear(const std::filesystem::path &p) {
+  if (!std::filesystem::exists(p))
+    return;
   Db db(p);
   db.exec("PRAGMA secure_delete=ON; DELETE FROM requests; VACUUM;");
 }
-}  // namespace dodev::http
+} // namespace dodev::http

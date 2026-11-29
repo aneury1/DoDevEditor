@@ -1,5 +1,4 @@
 #include "JournalExport.h"
-
 #include <chrono>
 #include <limits>
 #include <stdexcept>
@@ -15,8 +14,8 @@ bool sqliteExportAvailable() {
   return false;
 #endif
 }
-bool exportSqlite(const Table& table, bool filtered,
-                  const std::filesystem::path& path, std::string& error) {
+bool exportSqlite(const Table &table, bool filtered,
+                  const std::filesystem::path &path, std::string &error) {
 #ifndef DODEV_JOURNAL_SQLITE
   (void)table;
   (void)filtered;
@@ -29,7 +28,7 @@ bool exportSqlite(const Table& table, bool filtered,
   // overwriting.
   std::filesystem::path staging;
   struct Cleanup {
-    std::filesystem::path& p;
+    std::filesystem::path &p;
     ~Cleanup() {
       if (!p.empty()) {
         std::error_code ec;
@@ -38,24 +37,26 @@ bool exportSqlite(const Table& table, bool filtered,
     }
   } cleanup{staging};
   struct Db {
-    sqlite3* p = nullptr;
+    sqlite3 *p = nullptr;
     ~Db() {
-      if (p) sqlite3_close(p);
+      if (p)
+        sqlite3_close(p);
     }
   } db;
   struct Stmt {
-    sqlite3_stmt* p = nullptr;
+    sqlite3_stmt *p = nullptr;
     ~Stmt() {
-      if (p) sqlite3_finalize(p);
+      if (p)
+        sqlite3_finalize(p);
     }
   } stmt;
   try {
     if (path.empty() || std::filesystem::exists(path))
-      throw std::runtime_error(
-          "Choose a new SQLite database filename (existing files are not "
-          "overwritten)");
+      throw std::runtime_error("Choose a new SQLite database filename "
+                               "(existing files are not overwritten)");
     auto base = path.parent_path();
-    if (base.empty()) base = std::filesystem::current_path();
+    if (base.empty())
+      base = std::filesystem::current_path();
     const auto stamp =
         std::chrono::steady_clock::now().time_since_epoch().count();
     for (int i = 0; i < 100; ++i) {
@@ -80,7 +81,7 @@ bool exportSqlite(const Table& table, bool filtered,
     };
     check(sqlite3_open_v2(temp.u8string().c_str(), &db.p,
                           SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr));
-    auto sql = [&](const char* command) {
+    auto sql = [&](const char *command) {
       check(sqlite3_exec(db.p, command, nullptr, nullptr, nullptr));
     };
     sql("BEGIN IMMEDIATE; CREATE TABLE journal_logs (id INTEGER PRIMARY KEY, "
@@ -96,8 +97,8 @@ bool exportSqlite(const Table& table, bool filtered,
     check(sqlite3_prepare_v2(
         db.p, "INSERT INTO journal_logs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", -1,
         &stmt.p, nullptr));
-    auto add = [&](const Record& r) {
-      auto text = [&](int i, const std::string& s) {
+    auto add = [&](const Record &r) {
+      auto text = [&](int i, const std::string &s) {
         check(sqlite3_bind_text64(stmt.p, i, s.data(), s.size(),
                                   SQLITE_TRANSIENT, SQLITE_UTF8));
       };
@@ -127,9 +128,11 @@ bool exportSqlite(const Table& table, bool filtered,
       check(sqlite3_clear_bindings(stmt.p));
     };
     if (filtered) {
-      for (auto i : table.visible()) add(table.rows().at(i));
+      for (auto i : table.visible())
+        add(table.rows().at(i));
     } else
-      for (const auto& r : table.rows()) add(r);
+      for (const auto &r : table.rows())
+        add(r);
     const int finalStatus = sqlite3_finalize(stmt.p);
     stmt.p = nullptr;
     check(finalStatus);
@@ -150,10 +153,10 @@ bool exportSqlite(const Table& table, bool filtered,
     std::filesystem::copy_file(temp, path, std::filesystem::copy_options::none);
     error.clear();
     return true;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     error = e.what();
     return false;
   }
 #endif
 }
-}  // namespace dodev::journal
+} // namespace dodev::journal

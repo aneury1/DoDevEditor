@@ -1,30 +1,31 @@
+#include <algorithm>
+#include <cctype>
 #include <dodev/v2/Utf8Path.h>
 #include <dodev/v2/WorkspaceFiles.h>
 #include <dodev/v2/WorkspaceSearch.h>
-
-#include <algorithm>
-#include <cctype>
 #include <fstream>
 #include <regex>
 #include <sstream>
 namespace dodev::v2 {
 namespace fs = std::filesystem;
 // The same root-isolated enumeration as the explorer; do not follow links.
-FileIndex indexWorkspace(const fs::path& root, size_t limit,
-                         const std::atomic<bool>* cancelled) {
+FileIndex indexWorkspace(const fs::path &root, size_t limit,
+                         const std::atomic<bool> *cancelled) {
   FileIndex out;
-  if (root.empty()) return out;
+  if (root.empty())
+    return out;
   std::vector<fs::path> pending{root};
   size_t visited = 0;
   while (!pending.empty()) {
-    if (cancelled && *cancelled) return out;
+    if (cancelled && *cancelled)
+      return out;
     auto dir = pending.back();
     pending.pop_back();
     if (++visited > 20000) {
       out.limited = true;
       break;
     }
-    for (const auto& e : workspaceEntries(root, dir)) {
+    for (const auto &e : workspaceEntries(root, dir)) {
       if (e.directory) {
         auto n = e.path.filename();
         if (n != ".git" && n != ".dodev" && n != "node_modules" &&
@@ -41,7 +42,7 @@ FileIndex indexWorkspace(const fs::path& root, size_t limit,
   }
   return out;
 }
-static bool glob(const std::string& p, const std::string& s) {
+static bool glob(const std::string &p, const std::string &s) {
   size_t i = 0, j = 0, star = std::string::npos, back = 0;
   while (j < s.size()) {
     if (i < p.size() && (p[i] == '?' || p[i] == s[j])) {
@@ -56,34 +57,38 @@ static bool glob(const std::string& p, const std::string& s) {
     } else
       return false;
   }
-  while (i < p.size() && p[i] == '*') ++i;
+  while (i < p.size() && p[i] == '*')
+    ++i;
   return i == p.size();
 }
-static bool patterns(const std::string& list, const std::string& path,
-                     const std::string& name) {
+static bool patterns(const std::string &list, const std::string &path,
+                     const std::string &name) {
   std::istringstream in(list);
   std::string p;
   while (std::getline(in, p, ',')) {
     auto a = p.find_first_not_of(" \t"), b = p.find_last_not_of(" \t");
     if (a != std::string::npos) {
       p = p.substr(a, b - a + 1);
-      if (glob(p, path) || glob(p, name)) return true;
+      if (glob(p, path) || glob(p, name))
+        return true;
     }
   }
   return false;
 }
 static std::string lower(std::string s) {
-  for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+  for (auto &c : s)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
   return s;
 }
 static bool word(char c) {
   return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
 }
-SearchResult searchWorkspace(const fs::path& root, const SearchOptions& opt,
+SearchResult searchWorkspace(const fs::path &root, const SearchOptions &opt,
                              size_t maxHits,
-                             const std::atomic<bool>* cancelled) {
+                             const std::atomic<bool> *cancelled) {
   SearchResult out;
-  if (opt.text.empty() || root.empty() || !maxHits) return out;
+  if (opt.text.empty() || root.empty() || !maxHits)
+    return out;
   if (opt.text.size() > 1024)
     throw std::runtime_error("Search pattern exceeds 1024 bytes");
   std::regex re;
@@ -95,8 +100,9 @@ SearchResult searchWorkspace(const fs::path& root, const SearchOptions& opt,
   auto index = indexWorkspace(root, 20000, cancelled);
   out.limited = index.limited;
   size_t totalBytes = 0;
-  for (auto& p : index.files) {
-    if (cancelled && *cancelled) return out;
+  for (auto &p : index.files) {
+    if (cancelled && *cancelled)
+      return out;
     std::error_code ec;
     auto rel = pathToUtf8(p.lexically_relative(root));
     auto name = pathToUtf8(p.filename());
@@ -130,9 +136,11 @@ SearchResult searchWorkspace(const fs::path& root, const SearchOptions& opt,
     std::string line;
     size_t n = 0;
     while (std::getline(lines, line)) {
-      if (cancelled && *cancelled) return out;
+      if (cancelled && *cancelled)
+        return out;
       ++n;
-      if (!line.empty() && line.back() == '\r') line.pop_back();
+      if (!line.empty() && line.back() == '\r')
+        line.pop_back();
       if (line.size() > 16384) {
         ++out.skipped;
         continue;
@@ -168,4 +176,4 @@ SearchResult searchWorkspace(const fs::path& root, const SearchOptions& opt,
   }
   return out;
 }
-}  // namespace dodev::v2
+} // namespace dodev::v2

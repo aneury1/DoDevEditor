@@ -1,0 +1,7 @@
+# DoDevEditor 6.0 Alpha 10 — Permanent Workspace tabs
+
+All Workspace tabs are non-closable, including Files, Search and plugin-owned Workspace tabs. The notebook disables tab close buttons and middle-click closure; the GUI vetoes page-close events and rejects single/group close requests. Workspace tab context menus no longer offer Close, Close Others or Close All. Tabs may still be reordered. View > Files, Search and Select Plugin Workspace Tab select existing views. The Workspace pane may still be hidden or detached without closing its tabs.
+
+The host rejects ordinary `Host::close()` requests for `DODEV2_WORKSPACE` views, independently of GUI protections. Workspace changes retain the existing internal teardown/recreation of plugin views so their content reflects the new folder; plugin unloading removes the plugin's contributions. Editor and Output tabs retain close behavior. Terminal profiles, export and detached launcher are unchanged. No SDK ABI changes.
+
+Validation: incremental Linux headless build and 22/22 CTest tests passed, including denial of Workspace view closure, reuse, closing Editor/Output views, folder reset, unload and reload. The native theme regression additionally checks the Workspace notebook style flags and Editor/Output close flags. Native wxWidgets headers are not installed here, so native GUI compilation and rendering remain unverified; Windows execution is unverified.

@@ -8,6 +8,7 @@ struct WorkspaceEntry {
 };
 // Return immediate children only. Never traverse links, including links outside
 // the project.
-std::vector<WorkspaceEntry> workspaceEntries(
-    const std::filesystem::path& root, const std::filesystem::path& directory);
-}  // namespace dodev::v2
+std::vector<WorkspaceEntry>
+workspaceEntries(const std::filesystem::path &root,
+                 const std::filesystem::path &directory);
+} // namespace dodev::v2

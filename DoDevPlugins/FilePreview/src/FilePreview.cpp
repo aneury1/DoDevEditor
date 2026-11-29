@@ -1,5 +1,4 @@
 #include "FilePreview.h"
-
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -9,22 +8,23 @@
 namespace preview {
 namespace {
 std::string lower(std::string s) {
-  for (auto& c : s)
+  for (auto &c : s)
     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return s;
 }
 std::string trim(std::string s) {
   auto a = s.find_first_not_of(" \t\r\n");
-  if (a == std::string::npos) return {};
+  if (a == std::string::npos)
+    return {};
   return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
 }
-std::string page(const std::string& body) {
+std::string page(const std::string &body) {
   return "<html><body>" + body + "</body></html>";
 }
 // Deliberately static HTML: preserve structural markup but strip ALL
 // attributes, active content and resource elements. Never resolve external or
 // local URLs.
-std::string safeHtml(const std::string& s) {
+std::string safeHtml(const std::string &s) {
   static const std::set<std::string> tags = {
       "p",          "div",   "span",  "br",     "hr", "h1",     "h2",
       "h3",         "h4",    "h5",    "h6",     "b",  "strong", "i",
@@ -53,9 +53,11 @@ std::string safeHtml(const std::string& s) {
     }
     size_t j = i + 1;
     bool closing = j < s.size() && s[j] == '/';
-    if (closing) ++j;
+    if (closing)
+      ++j;
     auto start = j;
-    while (j < s.size() && std::isalnum(static_cast<unsigned char>(s[j]))) ++j;
+    while (j < s.size() && std::isalnum(static_cast<unsigned char>(s[j])))
+      ++j;
     if (j == start) {
       out += "&lt;";
       ++i;
@@ -67,7 +69,8 @@ std::string safeHtml(const std::string& s) {
     for (; end < s.size(); ++end) {
       char c = s[end];
       if (quote) {
-        if (c == quote) quote = 0;
+        if (c == quote)
+          quote = 0;
       } else if (c == '\'' || c == '"')
         quote = c;
       else if (c == '>')
@@ -80,7 +83,8 @@ std::string safeHtml(const std::string& s) {
     i = end + 1;
     if (!closing && blocks.count(tag)) {
       auto close = lc.find("</" + tag, i);
-      if (close == std::string::npos) break;
+      if (close == std::string::npos)
+        break;
       auto e = lc.find('>', close);
       i = e == std::string::npos ? s.size() : e + 1;
       continue;
@@ -92,15 +96,18 @@ std::string safeHtml(const std::string& s) {
   return out;
 }
 // Small, safe Markdown subset. Inline markup never becomes arbitrary HTML.
-std::string inlines(const std::string& s) {
-  if (s.size() > 16384) return escape(s);
+std::string inlines(const std::string &s) {
+  if (s.size() > 16384)
+    return escape(s);
   std::string out;
   for (size_t i = 0; i < s.size();) {
     bool found = false;
     for (auto mark : {std::string("**"), std::string("`"), std::string("*")}) {
-      if (s.compare(i, mark.size(), mark) != 0) continue;
+      if (s.compare(i, mark.size(), mark) != 0)
+        continue;
       auto j = s.find(mark, i + mark.size());
-      if (j == std::string::npos || j == i + mark.size()) continue;
+      if (j == std::string::npos || j == i + mark.size())
+        continue;
       auto tag = mark == "**" ? "b" : mark == "`" ? "tt" : "i";
       out += "<" + std::string(tag) + ">" +
              escape(s.substr(i + mark.size(), j - i - mark.size())) + "</" +
@@ -119,35 +126,42 @@ std::string inlines(const std::string& s) {
 // A simple pipe-table parser (no escaped pipes or nested inline constructs).
 std::vector<std::string> pipeCells(std::string line) {
   line = trim(line);
-  if (!line.empty() && line.front() == '|') line.erase(0, 1);
-  if (!line.empty() && line.back() == '|') line.pop_back();
+  if (!line.empty() && line.front() == '|')
+    line.erase(0, 1);
+  if (!line.empty() && line.back() == '|')
+    line.pop_back();
   std::vector<std::string> cells;
   size_t pos = 0;
   while (pos <= line.size()) {
     auto end = line.find('|', pos);
     cells.push_back(
         trim(line.substr(pos, end == std::string::npos ? end : end - pos)));
-    if (end == std::string::npos) break;
+    if (end == std::string::npos)
+      break;
     pos = end + 1;
   }
   return cells;
 }
-bool tableDivider(const std::vector<std::string>& cells) {
-  if (cells.empty() || cells.size() > MaxColumns) return false;
+bool tableDivider(const std::vector<std::string> &cells) {
+  if (cells.empty() || cells.size() > MaxColumns)
+    return false;
   for (auto c : cells) {
-    if (!c.empty() && c.front() == ':') c.erase(0, 1);
-    if (!c.empty() && c.back() == ':') c.pop_back();
+    if (!c.empty() && c.front() == ':')
+      c.erase(0, 1);
+    if (!c.empty() && c.back() == ':')
+      c.pop_back();
     if (c.size() < 3 || c.find_first_not_of('-') != std::string::npos)
       return false;
   }
   return true;
 }
-std::string markdown(const std::string& s) {
+std::string markdown(const std::string &s) {
   std::istringstream input(s);
   std::vector<std::string> lines;
   std::string line, out, list;
   while (std::getline(input, line)) {
-    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (!line.empty() && line.back() == '\r')
+      line.pop_back();
     lines.push_back(std::move(line));
   }
   bool code = false;
@@ -158,7 +172,7 @@ std::string markdown(const std::string& s) {
     }
   };
   for (size_t i = 0; i < lines.size(); ++i) {
-    const auto& raw = lines[i];
+    const auto &raw = lines[i];
     if (raw.rfind("```", 0) == 0 || raw.rfind("~~~", 0) == 0) {
       endList();
       out += code ? "</pre>" : "<pre>";
@@ -180,7 +194,7 @@ std::string markdown(const std::string& s) {
       if (headers.size() == sep.size() && tableDivider(sep)) {
         endList();
         out += "<table border=\"1\" cellpadding=\"4\"><tr>";
-        for (const auto& cell : headers)
+        for (const auto &cell : headers)
           out += "<th>" + inlines(cell) + "</th>";
         out += "</tr>";
         ++i;
@@ -200,7 +214,8 @@ std::string markdown(const std::string& s) {
       }
     }
     size_t n = 0;
-    while (n < t.size() && t[n] == '#') ++n;
+    while (n < t.size() && t[n] == '#')
+      ++n;
     if (n && n <= 6 && n < t.size() && t[n] == ' ') {
       endList();
       auto h = "h" + std::to_string(n);
@@ -239,10 +254,11 @@ std::string markdown(const std::string& s) {
       out += "<p>" + inlines(t) + "</p>";
   }
   endList();
-  if (code) out += "</pre>";
+  if (code)
+    out += "</pre>";
   return out;
 }
-Result table(const std::string& s, char sep, bool header) {
+Result table(const std::string &s, char sep, bool header) {
   std::vector<std::vector<std::string>> rows;
   std::vector<std::string> row;
   std::string field;
@@ -285,7 +301,8 @@ Result table(const std::string& s, char sep, bool header) {
       continue;
     }
     if (c == '\r' || c == '\n') {
-      if (c == '\r' && i + 1 < s.size() && s[i + 1] == '\n') ++i;
+      if (c == '\r' && i + 1 < s.size() && s[i + 1] == '\n')
+        ++i;
       addRow();
       if (rows.size() == MaxRows && i + 1 < s.size()) {
         truncated = true;
@@ -339,7 +356,7 @@ Result table(const std::string& s, char sep, bool header) {
 }
 // Lexical formatting preserves JSON numbers and key order. It is not a
 // validator.
-std::string jsonFormat(const std::string& s) {
+std::string jsonFormat(const std::string &s) {
   std::string out;
   bool str = false, escaped = false;
   int depth = 0;
@@ -382,54 +399,60 @@ std::string jsonFormat(const std::string& s) {
   }
   return out;
 }
-}  // namespace
-std::string escape(const std::string& s) {
+} // namespace
+std::string escape(const std::string &s) {
   std::string out;
   for (char c : s) {
     switch (c) {
-      case '&':
-        out += "&amp;";
-        break;
-      case '<':
-        out += "&lt;";
-        break;
-      case '>':
-        out += "&gt;";
-        break;
-      case '"':
-        out += "&quot;";
-        break;
-      default:
-        out += c;
+    case '&':
+      out += "&amp;";
+      break;
+    case '<':
+      out += "&lt;";
+      break;
+    case '>':
+      out += "&gt;";
+      break;
+    case '"':
+      out += "&quot;";
+      break;
+    default:
+      out += c;
     }
   }
   return out;
 }
-std::string read(const std::filesystem::path& p) {
+std::string read(const std::filesystem::path &p) {
   if (!std::filesystem::is_regular_file(p))
     throw std::runtime_error("Select a regular file");
   std::ifstream in(p, std::ios::binary);
-  if (!in) throw std::runtime_error("Cannot read file");
+  if (!in)
+    throw std::runtime_error("Cannot read file");
   std::string s(MaxInput + 1, '\0');
   in.read(s.data(), static_cast<std::streamsize>(s.size()));
   s.resize(static_cast<size_t>(in.gcount()));
-  if (s.size() > MaxInput) throw std::runtime_error("Preview limit: 2 MiB");
-  if (in.bad()) throw std::runtime_error("Read failed");
+  if (s.size() > MaxInput)
+    throw std::runtime_error("Preview limit: 2 MiB");
+  if (in.bad())
+    throw std::runtime_error("Read failed");
   return s;
 }
-Result render(std::string ext, const std::string& source, bool csvHeader) {
+Result render(std::string ext, const std::string &source, bool csvHeader) {
   if (source.size() > MaxInput)
     throw std::runtime_error("Preview limit: 2 MiB");
   if (source.find('\0') != std::string::npos)
     throw std::runtime_error(
         "Binary file is not supported by this text preview");
   auto s = source;
-  if (s.compare(0, 3, "\xef\xbb\xbf") == 0) s.erase(0, 3);
+  if (s.compare(0, 3, "\xef\xbb\xbf") == 0)
+    s.erase(0, 3);
   ext = lower(ext);
   if (ext == ".csv" || ext == ".tsv")
     return table(s, ext == ".csv" ? ',' : '\t', csvHeader);
-  if (ext == ".html" || ext == ".htm") return {page(safeHtml(s)), false};
-  if (ext == ".md" || ext == ".markdown") return {page(markdown(s)), false};
+  if (ext == ".html" || ext == ".htm")
+    return {page(safeHtml(s)), false};
+  if (ext == ".md" || ext == ".markdown")
+    return {page(markdown(s)), false};
   if (ext == ".json")
     return {page("<pre>" + escape(jsonFormat(s)) + "</pre>"), false};
   if (ext == ".txt" || ext == ".log" || ext == ".xml" || ext == ".yaml" ||
@@ -437,4 +460,4 @@ Result render(std::string ext, const std::string& source, bool csvHeader) {
     return {page("<pre>" + escape(s) + "</pre>"), false};
   throw std::runtime_error("Unsupported preview format: " + ext);
 }
-}  // namespace preview
+} // namespace preview

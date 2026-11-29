@@ -1,14 +1,14 @@
 #include <dodev/v2/Host.h>
 #include <dodev/v2/Utf8Path.h>
-
 #include <iostream>
 #include <stdexcept>
 using namespace dodev::v2;
-#define CHECK(x)                                       \
-  do {                                                 \
-    if (!(x)) throw std::runtime_error("Failed: " #x); \
+#define CHECK(x)                                                               \
+  do {                                                                         \
+    if (!(x))                                                                  \
+      throw std::runtime_error("Failed: " #x);                                 \
   } while (0)
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   try {
     CHECK(argc == 3 || argc == 4);
     auto manifest = pathFromUtf8(argv[1]);
@@ -16,11 +16,12 @@ int main(int argc, char** argv) {
     fs::remove_all(root);
     fs::create_directories(root / "project");
     Host h(root / "home");
-    for (auto& p : palettes) {
+    for (auto &p : palettes) {
       CHECK(h.selectTheme(p.name));
-      for (auto& role : h.roles()) {
+      for (auto &role : h.roles()) {
         auto pos = role.first.rfind(".foreground");
-        if (pos == std::string::npos) continue;
+        if (pos == std::string::npos)
+          continue;
         auto bg = h.roles().at(role.first.substr(0, pos) + ".background");
         CHECK(
             dodev::theme::contrast(dodev::theme::parse(role.second, {0, 0, 0}),
@@ -45,12 +46,19 @@ int main(int argc, char** argv) {
       CHECK(h.commands().size() == 2);
     }
     auto workspace = h.views().begin()->first;
+    auto factories = h.workspaceFactories();
+    CHECK(factories.size() == 1);
+    CHECK(!h.close(workspace));
+    CHECK(h.views().count(workspace) == 1);
+    CHECK(h.pluginIds().size() == 1);
+    CHECK(h.open(factories[0].first) == workspace);
+    CHECK(h.views().size() == 1);
     CHECK(h.setValue(workspace, "message", "Custom message"));
     CHECK(h.execute("hello.show", workspace));
     CHECK(h.execute("hello.show", workspace));
     size_t editors = 0, outputs = 0;
     Dodev2View editor = 0;
-    for (auto& v : h.views()) {
+    for (auto &v : h.views()) {
       if (v.second.location == DODEV2_EDITOR) {
         ++editors;
         editor = v.first;
@@ -67,6 +75,13 @@ int main(int argc, char** argv) {
     CHECK(h.execute("hello.log", editor));
     CHECK(h.close(editor));
     CHECK(!h.execute("hello.log", editor));
+    Dodev2View output = 0;
+    for (auto &v : h.views())
+      if (v.second.location == DODEV2_OUTPUT)
+        output = v.first;
+    CHECK(output && h.close(output));
+    CHECK(!h.views().count(output));
+    CHECK(!h.close(workspace));
     CHECK(!h.setSetting(owner, "writeLogs", "invalid"));
     CHECK(h.setSetting(owner, "message", "Persisted"));
     CHECK(h.setSetting(owner, "writeLogs", "false"));
@@ -78,6 +93,9 @@ int main(int argc, char** argv) {
     CHECK(!h.logs().empty() &&
           h.logs().back().find("history.sqlite") != std::string::npos);
     CHECK(h.views().size() == 1);
+    CHECK(!h.views().count(workspace));
+    CHECK(h.views().begin()->second.location == DODEV2_WORKSPACE);
+    CHECK(!h.close(h.views().begin()->first));
     CHECK(h.views().begin()->second.controls[1].value == "Persisted");
     CHECK(h.execute("hello.show"));
     CHECK(h.views().size() == 2);
@@ -97,7 +115,7 @@ int main(int argc, char** argv) {
     std::cout << "V2 loader, six contributions, view isolation, settings "
                  "persistence, workspace reset, unload/reload passed\n";
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

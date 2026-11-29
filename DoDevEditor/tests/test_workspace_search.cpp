@@ -1,15 +1,16 @@
 #include <dodev/v2/WorkspaceSearch.h>
-
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 using namespace dodev::v2;
 namespace fs = std::filesystem;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
-int main(int argc, char** argv) {
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
+int main(int argc, char **argv) {
   try {
-    if (argc != 2) return 2;
+    if (argc != 2)
+      return 2;
     fs::path base = argv[1], root = base / "project";
     fs::remove_all(base);
     fs::create_directories(root / "src");
@@ -51,7 +52,7 @@ int main(int argc, char** argv) {
     bool failed = false;
     try {
       searchWorkspace(root, o);
-    } catch (const std::exception&) {
+    } catch (const std::exception &) {
       failed = true;
     }
     CHECK(failed);
@@ -61,7 +62,7 @@ int main(int argc, char** argv) {
     CHECK(searchWorkspace({}, o).hits.empty());
     fs::remove_all(base);
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

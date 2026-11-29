@@ -1,18 +1,20 @@
+#include "TerminalScreen.h"
+#include "TerminalSession.h"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
-
-#include "TerminalScreen.h"
-#include "TerminalSession.h"
 using namespace dodev;
 namespace {
-void expect(bool v, const char* error) {
-  if (!v) throw std::runtime_error(error);
+void expect(bool v, const char *error) {
+  if (!v)
+    throw std::runtime_error(error);
 }
-}  // namespace
+} // namespace
 int main() {
   try {
     TerminalScreen grid(20, 5);
@@ -39,6 +41,15 @@ int main() {
            "export contains scrollback");
     expect(grid.fullText().find("zeta") != std::string::npos,
            "export contains viewport");
+    auto path = std::filesystem::current_path() / "terminal-export-test.txt";
+    grid.exportText(path);
+    std::ifstream input(path, std::ios::binary);
+    std::ostringstream exported;
+    exported << input.rdbuf();
+    input.close();
+    std::filesystem::remove(path);
+    expect(exported.str() == grid.fullText(),
+           "export file matches full retained text");
 #ifndef _WIN32
     TerminalSession term;
     std::string error;
@@ -77,7 +88,7 @@ int main() {
     term.stop();
 #endif
     std::cout << "terminal VT100 and PTY OK\n";
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << "TEST FAILED: " << e.what() << '\n';
     return 1;
   }

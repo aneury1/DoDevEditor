@@ -1,38 +1,41 @@
+#include <chrono>
 #include <dodev/v2/Discovery.h>
 #include <dodev/v2/Host.h>
-
-#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
 using namespace dodev::v2;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
-int main(int argc, char** argv) {
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
+int main(int argc, char **argv) {
   try {
-    if (argc != 3) return 2;
+    if (argc != 3)
+      return 2;
     fs::path base = argv[2];
     fs::create_directories(base / "workspace");
     Host host(base / "home");
     host.workspace(base / "workspace", false);
     auto candidates = discoverPlugins({argv[1]});
     CHECK(candidates.size() == 12);
-    for (auto& p : candidates) {
+    for (auto &p : candidates) {
       std::string err;
       if (!host.load(p.manifest, err))
         throw std::runtime_error(p.id + ": " + err);
       std::cout << p.id << " loaded\n";
     }
     CHECK(host.pluginIds().size() == 12);
-    auto view = [&](const std::string& factory) {
-      for (auto& v : host.views())
-        if (v.second.factory == factory) return v.first;
+    auto view = [&](const std::string &factory) {
+      for (auto &v : host.views())
+        if (v.second.factory == factory)
+          return v.first;
       throw std::runtime_error("Missing view: " + factory);
     };
-    auto value = [&](Dodev2View v, const std::string& id) {
-      for (auto& c : host.views().at(v).controls)
-        if (c.id == id) return c.value;
+    auto value = [&](Dodev2View v, const std::string &id) {
+      for (auto &c : host.views().at(v).controls)
+        if (c.id == id)
+          return c.value;
       throw std::runtime_error("Missing control: " + id);
     };
     auto qr = view("qr.workspace");
@@ -56,7 +59,8 @@ int main(int argc, char** argv) {
           std::string::npos);
     auto filters = view("journal.filters");
     CHECK(host.execute("journal.apply", filters));
-    for (auto& id : host.pluginIds()) CHECK(host.unload(id));
+    for (auto &id : host.pluginIds())
+      CHECK(host.unload(id));
     CHECK(host.views().empty());
     CHECK(host.commands().empty());
     CHECK(host.menus().empty());
@@ -64,7 +68,7 @@ int main(int argc, char** argv) {
     std::cout
         << "All 12 modules loaded, tested selected actions, and unloaded\n";
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

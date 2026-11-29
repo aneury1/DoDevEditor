@@ -11,7 +11,7 @@ struct Config {
   std::string endpoint = "http://127.0.0.1:11434/v1/chat/completions";
   std::string model = "llama3.2";
   std::string keyEnvironment = "OPENAI_API_KEY";
-  std::string authMode = "auto";  // none, bearer, auto (legacy behavior)
+  std::string authMode = "auto"; // none, bearer, auto (legacy behavior)
   int timeoutSeconds = 45;
   std::size_t maxContextBytes = 16000;
 };
@@ -26,20 +26,20 @@ struct ModelList {
   std::string error;
   long httpStatus = 0;
 };
-std::string deriveModelsEndpoint(const std::string& chatEndpoint);
-ModelList parseModels(long httpStatus, const std::string& response);
-ModelList listModels(const Config& config,
-                     const std::string& overrideEndpoint = {},
+std::string deriveModelsEndpoint(const std::string &chatEndpoint);
+ModelList parseModels(long httpStatus, const std::string &response);
+ModelList listModels(const Config &config,
+                     const std::string &overrideEndpoint = {},
                      std::function<bool()> cancel = {});
 // Provider-neutral OpenAI-compatible Chat Completions request; Ollama /v1
 // works.
-std::string requestJson(const Config& config,
-                        const std::vector<Message>& history,
-                        const std::string& question,
-                        const std::string& document);
-Reply parseReply(long httpStatus, const std::string& response);
-bool validEndpoint(const std::string& endpoint, std::string* reason = nullptr);
-Reply complete(const Config& config, const std::vector<Message>& history,
-               const std::string& question, const std::string& document,
+std::string requestJson(const Config &config,
+                        const std::vector<Message> &history,
+                        const std::string &question,
+                        const std::string &document);
+Reply parseReply(long httpStatus, const std::string &response);
+bool validEndpoint(const std::string &endpoint, std::string *reason = nullptr);
+Reply complete(const Config &config, const std::vector<Message> &history,
+               const std::string &question, const std::string &document,
                std::function<bool()> cancel = {});
-}  // namespace dodev::ai
+} // namespace dodev::ai

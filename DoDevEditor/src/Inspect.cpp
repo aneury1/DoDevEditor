@@ -1,8 +1,7 @@
 #include <dodev/v2/Host.h>
 #include <dodev/v2/Utf8Path.h>
-
 #include <iostream>
-int main(int argc, char** argv) {
+int main(int argc, char **argv) {
   if (argc != 3) {
     std::cerr << "Usage: dodev-v2-inspect <storage-directory> <plugin.json>\n";
     return 2;
@@ -13,11 +12,11 @@ int main(int argc, char** argv) {
     std::cerr << err << '\n';
     return 1;
   }
-  for (auto& x : host.commands())
+  for (auto &x : host.commands())
     std::cout << x.first << " | " << x.second.title << '\n';
-  for (auto& x : host.settings())
+  for (auto &x : host.settings())
     std::cout << x.owner << "/" << x.id << " = " << x.value << '\n';
-  for (auto& x : host.views())
+  for (auto &x : host.views())
     std::cout << "Workspace: " << x.second.title << '\n';
   return 0;
 }

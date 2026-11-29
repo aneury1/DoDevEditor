@@ -1,14 +1,15 @@
 #include <dodev/v2/Host.h>
 #include <dodev/v2/Utf8Path.h>
-
 #include <iostream>
 #include <stdexcept>
 using namespace dodev::v2;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
-int main(int argc, char** argv) {
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
+int main(int argc, char **argv) {
   try {
-    if (argc != 4) return 2;
+    if (argc != 4)
+      return 2;
     Host h(argv[2]);
     std::string err;
     CHECK(h.load(argv[1], err));
@@ -32,7 +33,7 @@ int main(int argc, char** argv) {
     CHECK(!h.documentDirty());
     CHECK(h.metadata("document.text") == "int  x;\n");
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

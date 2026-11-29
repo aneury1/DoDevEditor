@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,11 +20,11 @@ struct TerminalCell {
   bool bold = false;
 };
 class TerminalScreen {
- public:
+public:
   explicit TerminalScreen(int columns = 100, int rows = 28);
   void feed(std::string_view bytes);
   void resize(int columns, int rows);
-  void scroll(int lines);  // positive = toward older output
+  void scroll(int lines); // positive = toward older output
   void toBottom();
   void clear();
   void setScrollbackLimit(std::size_t lines);
@@ -33,17 +34,18 @@ class TerminalScreen {
   int cursorX() const { return x_; }
   int cursorY() const { return y_; }
   bool cursorVisible() const { return cursor_visible_ && scroll_offset_ == 0; }
-  const TerminalCell& cell(int row, int col) const;
+  const TerminalCell &cell(int row, int col) const;
   std::string lineText(int row) const;
   std::string visibleText() const;
-  std::string fullText() const;  // entire retained scrollback + current screen
-                                 // (no truncation to viewport)
+  std::string fullText() const; // entire retained scrollback + current screen
+                                // (no truncation to viewport)
+  void exportText(const std::filesystem::path &path) const;
   bool isAlternate() const { return alternate_; }
   bool applicationCursor() const { return application_cursor_; }
   bool bracketedPaste() const { return bracketed_paste_; }
   void resetSession() { reset(); }
 
- private:
+private:
   using Line = std::vector<TerminalCell>;
   enum class Parse { Normal, Esc, Csi, Osc, OscEsc };
   int cols_, rows_, x_ = 0, y_ = 0, save_x_ = 0, save_y_ = 0;
@@ -61,15 +63,15 @@ class TerminalScreen {
   TerminalCell style_{};
   TerminalCell blank_{};
   Line blankLine() const;
-  std::vector<Line>& buffer();
-  const std::vector<Line>& buffer() const;
+  std::vector<Line> &buffer();
+  const std::vector<Line> &buffer() const;
   void put(std::string_view glyph);
   void newline();
   void index();
   void reverseIndex();
   void carriageReturn();
   void csi(char final);
-  void sgr(const std::vector<int>& args);
+  void sgr(const std::vector<int> &args);
   void eraseDisplay(int how);
   void eraseLine(int how);
   void scrollUp(int amount);
@@ -78,4 +80,4 @@ class TerminalScreen {
   void reset();
   static TerminalColor palette(int number);
 };
-}  // namespace dodev
+} // namespace dodev

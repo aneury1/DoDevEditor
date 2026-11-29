@@ -22,11 +22,11 @@ struct SearchResult {
   size_t scanned = 0, skipped = 0;
   bool limited = false;
 };
-FileIndex indexWorkspace(const std::filesystem::path& root,
+FileIndex indexWorkspace(const std::filesystem::path &root,
                          size_t limit = 20000,
-                         const std::atomic<bool>* cancelled = nullptr);
-SearchResult searchWorkspace(const std::filesystem::path& root,
-                             const SearchOptions& options,
+                         const std::atomic<bool> *cancelled = nullptr);
+SearchResult searchWorkspace(const std::filesystem::path &root,
+                             const SearchOptions &options,
                              size_t maxHits = 1000,
-                             const std::atomic<bool>* cancelled = nullptr);
-}  // namespace dodev::v2
+                             const std::atomic<bool> *cancelled = nullptr);
+} // namespace dodev::v2

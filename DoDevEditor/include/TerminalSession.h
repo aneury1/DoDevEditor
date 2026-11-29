@@ -21,31 +21,31 @@ namespace dodev {
 namespace fs = std::filesystem;
 
 class TerminalSession {
- public:
+public:
   TerminalSession() = default;
   ~TerminalSession();
-  TerminalSession(const TerminalSession&) = delete;
-  TerminalSession& operator=(const TerminalSession&) = delete;
+  TerminalSession(const TerminalSession &) = delete;
+  TerminalSession &operator=(const TerminalSession &) = delete;
 
   // Starts a long-lived real pseudoterminal: forkpty on POSIX, ConPTY on
   // Windows 10+.
-  bool start(const fs::path& cwd, std::string* error = nullptr,
-             const std::string& shell = {},
-             const std::vector<std::string>& argv = {});
-  bool sendLine(const std::string& line);
+  bool start(const fs::path &cwd, std::string *error = nullptr,
+             const std::string &shell = {},
+             const std::vector<std::string> &argv = {});
+  bool sendLine(const std::string &line);
   bool sendBytes(
-      const std::string& bytes);  // Raw keyboard and ANSI escape sequences.
+      const std::string &bytes); // Raw keyboard and ANSI escape sequences.
   bool resize(int columns, int rows);
-  bool interrupt();  // Sends ETX (Ctrl+C) to the live pseudo-console.
+  bool interrupt(); // Sends ETX (Ctrl+C) to the live pseudo-console.
   void stop();
   bool running() const noexcept { return running_.load(); }
   int exitCode() const noexcept { return exit_code_.load(); }
   std::string takeOutput();
-  static const char* backend() noexcept;
+  static const char *backend() noexcept;
 
- private:
+private:
   void readerLoop();
-  void append(const char* data, std::size_t count);
+  void append(const char *data, std::size_t count);
   std::mutex output_mutex_;
   std::string output_;
   std::thread reader_;
@@ -63,4 +63,4 @@ class TerminalSession {
   pid_t pid_ = -1;
 #endif
 };
-}  // namespace dodev
+} // namespace dodev

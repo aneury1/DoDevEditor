@@ -1,16 +1,17 @@
+#include <chrono>
 #include <dodev/sdk/TableData.h>
 #include <dodev/v2/Host.h>
-
-#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
 using namespace dodev::v2;
-#define CHECK(x) \
-  if (!(x)) throw std::runtime_error(#x)
-int main(int argc, char** argv) {
+#define CHECK(x)                                                               \
+  if (!(x))                                                                    \
+  throw std::runtime_error(#x)
+int main(int argc, char **argv) {
   try {
-    if (argc != 4) return 2;
+    if (argc != 4)
+      return 2;
     fs::path base = argv[2];
     fs::create_directories(base / "project");
     Host h(base / "home");
@@ -19,9 +20,11 @@ int main(int argc, char** argv) {
     CHECK(h.load(argv[1], err));
     CHECK(h.setSetting("com.dodev.httpclient", "fullHistory", "true"));
     Dodev2View req = 0, hist = 0;
-    for (auto& x : h.views()) {
-      if (x.second.factory == "http.workspace") req = x.first;
-      if (x.second.factory == "http.history.view") hist = x.first;
+    for (auto &x : h.views()) {
+      if (x.second.factory == "http.workspace")
+        req = x.first;
+      if (x.second.factory == "http.history.view")
+        hist = x.first;
     }
     CHECK(req && hist);
     CHECK(h.setValue(req, "url", argv[3]));
@@ -38,7 +41,7 @@ int main(int argc, char** argv) {
     }
     CHECK(h.jobCount() == 0);
     size_t count = 0;
-    for (auto& x : h.views())
+    for (auto &x : h.views())
       if (x.second.factory == "http.response") {
         count++;
         auto text = x.second.controls.at(1).value;
@@ -47,7 +50,7 @@ int main(int argc, char** argv) {
       }
     CHECK(count == 2);
     CHECK(h.execute("http.history", hist));
-    for (auto& c : h.views().at(hist).controls)
+    for (auto &c : h.views().at(hist).controls)
       if (c.id == "history") {
         auto rows = dodev::sdk::decodeTable(c.value);
         CHECK(rows.rows.size() == 2);
@@ -65,14 +68,14 @@ int main(int argc, char** argv) {
     }
     CHECK(h.jobCount() == 0);
     bool cancelled = false;
-    for (auto& x : h.views())
+    for (auto &x : h.views())
       if (x.second.factory == "http.response" &&
           x.second.controls.at(1).value == "Request cancelled")
         cancelled = true;
     CHECK(cancelled);
     CHECK(h.unload("com.dodev.httpclient"));
     return 0;
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
     return 1;
   }

@@ -33,12 +33,13 @@ class Preview final : public Plugin {
                  preview::readBounded(pathFromUtf8(path), 65536, true))
                  .html;
     else {
-      if (fromDisk) text = preview::read(pathFromUtf8(path));
+      if (fromDisk)
+        text = preview::read(pathFromUtf8(path));
       if (ext == ".json" || ext == ".xml") {
         auto rows =
             ext == ".json" ? preview::jsonTree(text) : preview::xmlTree(text);
         std::string tree;
-        for (auto& n : rows)
+        for (auto &n : rows)
           tree += std::string(n.depth * 2, ' ') + n.label + "\n";
         html = "<html><body><pre>" + preview::escape(tree) +
                "</pre></body></html>";
@@ -49,17 +50,18 @@ class Preview final : public Plugin {
     ctx_->open("preview.editor", OpenMode::NewInstance);
   }
 
- public:
-  void registerSettings(Context& c) override {
+public:
+  void registerSettings(Context &c) override {
     c.setting("header", "CSV first row is header", "bool", "true");
     c.setting("external", "Enable external rendering of trusted files", "bool",
               "false");
     c.setting("page", "PDF page", "string", "1");
   }
-  void registerCommands(Context& c) override {
+  void registerCommands(Context &c) override {
     c.command("preview.active", "Preview active file", [this](ViewId) {
       auto p = ctx_->metadata("document.path");
-      if (p.empty()) throw std::runtime_error("No active file");
+      if (p.empty())
+        throw std::runtime_error("No active file");
       open(p, ctx_->metadata("document.text"), false);
     });
     c.command("preview.file", "Preview file",
@@ -67,18 +69,18 @@ class Preview final : public Plugin {
     c.command("preview.open", "File Preview",
               [this](ViewId) { ctx_->open("preview.workspace"); });
   }
-  void registerMenus(Context& c) override {
+  void registerMenus(Context &c) override {
     c.menu("File", "preview.active");
     c.menu("Tools", "preview.open");
   }
-  void registerWorkspace(Context& c) override {
+  void registerWorkspace(Context &c) override {
     c.factory("preview.workspace", "File Preview", ViewLocation::Workspace,
               [this](ViewId v) {
                 ctx_->textField(v, "path", "Path", "");
                 ctx_->button(v, "open", "Preview file", "preview.file");
               });
   }
-  void registerEditor(Context& c) override {
+  void registerEditor(Context &c) override {
     c.factory("preview.editor", "File Preview", ViewLocation::Editor,
               [this](ViewId v) {
                 if (!image.empty())

@@ -1,5 +1,4 @@
 #include "RemoteJournal.h"
-
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -14,13 +13,14 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
-extern char** environ;
+extern char **environ;
 #endif
 namespace dodev::journal {
 namespace {
-void eraseSecret(std::string& s) {
-  volatile char* p = s.empty() ? nullptr : &s[0];
-  for (size_t i = 0; i < s.size(); ++i) p[i] = 0;
+void eraseSecret(std::string &s) {
+  volatile char *p = s.empty() ? nullptr : &s[0];
+  for (size_t i = 0; i < s.size(); ++i)
+    p[i] = 0;
   s.clear();
 }
 #ifndef _WIN32
@@ -28,7 +28,8 @@ int privatePipe(int fds[2]) {
 #ifdef __linux__
   return pipe2(fds, O_CLOEXEC);
 #else
-  if (pipe(fds) != 0) return -1;
+  if (pipe(fds) != 0)
+    return -1;
   for (int i = 0; i < 2; ++i)
     if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0) {
       close(fds[0]);
@@ -40,44 +41,50 @@ int privatePipe(int fds[2]) {
 }
 #endif
 std::string lower(std::string text) {
-  for (char& c : text)
+  for (char &c : text)
     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
   return text;
 }
-bool allowed(const std::string& text, const std::string& chars,
+bool allowed(const std::string &text, const std::string &chars,
              std::size_t max) {
-  if (text.empty() || text.size() > max || text[0] == '-') return false;
+  if (text.empty() || text.size() > max || text[0] == '-')
+    return false;
   for (const unsigned char ch : text)
     if (!std::isalnum(ch) &&
         chars.find(static_cast<char>(ch)) == std::string::npos)
       return false;
   return true;
 }
-}  // namespace
-bool Session::validate(const Options& o, std::string* error) {
+} // namespace
+bool Session::validate(const Options &o, std::string *error) {
   if (!allowed(o.host, ".-:[]_", 253)) {
-    if (error) *error = "Invalid SSH hostname/IP";
+    if (error)
+      *error = "Invalid SSH hostname/IP";
     return false;
   }
   if (!allowed(o.user, "-._", 64)) {
-    if (error) *error = "Invalid SSH username";
+    if (error)
+      *error = "Invalid SSH username";
     return false;
   }
   if (o.sshPort < 1 || o.sshPort > 65535) {
-    if (error) *error = "Invalid SSH port";
+    if (error)
+      *error = "Invalid SSH port";
     return false;
   }
   if (!o.unit.empty() && !allowed(o.unit, "-_.@:", 160)) {
-    if (error) *error = "Invalid systemd unit";
+    if (error)
+      *error = "Invalid systemd unit";
     return false;
   }
   if (o.lines < 1 || o.lines > 10000) {
-    if (error) *error = "Journal lines must be 1..10000";
+    if (error)
+      *error = "Journal lines must be 1..10000";
     return false;
   }
   return true;
 }
-std::vector<std::string> Session::sshArguments(const Options& o) {
+std::vector<std::string> Session::sshArguments(const Options &o) {
   // Units and user/host are validated before we construct this; the remote
   // command is a fixed journalctl invocation, never arbitrary input.
   const auto target = o.user + "@" + o.host;
@@ -89,18 +96,20 @@ std::vector<std::string> Session::sshArguments(const Options& o) {
                            "COMM,_PID,SYSLOG_PID,APP_ID,APPLICATION_ID "
                          : "--output=short-iso ";
   remote += "-n " + std::to_string(o.lines);
-  if (!o.unit.empty()) remote += " --unit='" + o.unit + "'";
-  if (o.follow) remote += " --follow";
+  if (!o.unit.empty())
+    remote += " --unit='" + o.unit + "'";
+  if (o.follow)
+    remote += " --follow";
   std::vector<std::string> args = {
       "-o", o.passwordAuthentication ? "BatchMode=no" : "BatchMode=yes",
       "-o", "StrictHostKeyChecking=yes",
       "-o", "ConnectTimeout=8",
       "-o", "ServerAliveInterval=15"};
   if (o.passwordAuthentication)
-    args.insert(
-        args.end(),
-        {"-o", "PreferredAuthentications=password,keyboard-interactive", "-o",
-         "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1"});
+    args.insert(args.end(),
+                {"-o", "PreferredAuthentications=password,keyboard-interactive",
+                 "-o", "PubkeyAuthentication=no", "-o",
+                 "NumberOfPasswordPrompts=1"});
   args.insert(args.end(),
               {"-p", std::to_string(o.sshPort), "--", target, remote});
   return args;
@@ -110,7 +119,8 @@ void Session::setStatus(std::string status) {
   status_ = std::move(status);
 }
 void Session::finishLine() {
-  if (truncated_) fragment_ += " [record truncated by DoDevEditor]";
+  if (truncated_)
+    fragment_ += " [record truncated by DoDevEditor]";
   constexpr std::size_t maxBytes = 16 * 1024 * 1024;
   while (!lines_.empty() && (lines_.size() >= kMaxLines ||
                              bufferBytes_ + fragment_.size() > maxBytes)) {
@@ -127,7 +137,8 @@ void Session::finishLine() {
 void Session::append(std::string text) {
   std::lock_guard<std::mutex> guard(mutex_);
   for (char c : text) {
-    if (c == '\r') continue;
+    if (c == '\r')
+      continue;
     if (c == '\n')
       finishLine();
     else if (fragment_.size() < 32768)
@@ -138,7 +149,8 @@ void Session::append(std::string text) {
 }
 void Session::flushFragment() {
   std::lock_guard<std::mutex> guard(mutex_);
-  if (!fragment_.empty() || truncated_) finishLine();
+  if (!fragment_.empty() || truncated_)
+    finishLine();
 }
 RowBatch Session::rowsAfter(std::size_t cursor, bool includeRows) const {
   std::lock_guard<std::mutex> lock(mutex_);
@@ -148,7 +160,8 @@ RowBatch Session::rowsAfter(std::size_t cursor, bool includeRows) const {
   b.dropped = dropped_;
   b.running = running_.load();
   const auto oldest = received_ - lines_.size() + 1;
-  if (cursor > received_) cursor = 0;
+  if (cursor > received_)
+    cursor = 0;
   b.firstId = std::max(oldest, cursor + 1);
   if (includeRows)
     for (auto id = b.firstId; id <= received_; ++id)
@@ -156,19 +169,21 @@ RowBatch Session::rowsAfter(std::size_t cursor, bool includeRows) const {
   return b;
 }
 bool Session::setFilter(Filter filter, std::string pattern, bool sensitive,
-                        std::string* error) {
+                        std::string *error) {
   if (pattern.size() > 512) {
-    if (error) *error = "Pattern exceeds 512 chars";
+    if (error)
+      *error = "Pattern exceeds 512 chars";
     return false;
   }
   std::regex regex;
   if (filter == Filter::Regex) {
     try {
-      regex = std::regex(
-          pattern, sensitive ? std::regex::ECMAScript
-                             : std::regex::ECMAScript | std::regex::icase);
-    } catch (const std::regex_error& e) {
-      if (error) *error = e.what();
+      regex = std::regex(pattern, sensitive ? std::regex::ECMAScript
+                                            : std::regex::ECMAScript |
+                                                  std::regex::icase);
+    } catch (const std::regex_error &e) {
+      if (error)
+        *error = e.what();
       return false;
     }
   }
@@ -179,9 +194,11 @@ bool Session::setFilter(Filter filter, std::string pattern, bool sensitive,
   regex_ = std::move(regex);
   return true;
 }
-bool Session::matches(const std::string& line) const {
-  if (filter_ == Filter::All || pattern_.empty()) return true;
-  if (filter_ == Filter::Regex) return std::regex_search(line, regex_);
+bool Session::matches(const std::string &line) const {
+  if (filter_ == Filter::All || pattern_.empty())
+    return true;
+  if (filter_ == Filter::Regex)
+    return std::regex_search(line, regex_);
   return caseSensitive_
              ? line.find(pattern_) != std::string::npos
              : lower(line).find(lower(pattern_)) != std::string::npos;
@@ -194,23 +211,27 @@ Snapshot Session::snapshot(bool onlyMatching, std::size_t maxLines) const {
   s.dropped = dropped_;
   s.running = running_.load();
   std::deque<std::string> visible;
-  for (const auto& line : lines_)
+  for (const auto &line : lines_)
     if (!onlyMatching || matches(line)) {
-      if (visible.size() >= maxLines) visible.pop_front();
+      if (visible.size() >= maxLines)
+        visible.pop_front();
       visible.push_back(line);
     }
   if (!fragment_.empty() && (!onlyMatching || matches(fragment_))) {
-    if (visible.size() >= maxLines) visible.pop_front();
+    if (visible.size() >= maxLines)
+      visible.pop_front();
     visible.push_back(fragment_);
   }
-  for (const auto& line : visible) s.text += line + '\n';
+  for (const auto &line : visible)
+    s.text += line + '\n';
   return s;
 }
 std::string Session::exportText(bool onlyMatching) const {
   std::string s;
   std::lock_guard<std::mutex> lock(mutex_);
-  for (const auto& line : lines_)
-    if (!onlyMatching || matches(line)) s += line + '\n';
+  for (const auto &line : lines_)
+    if (!onlyMatching || matches(line))
+      s += line + '\n';
   if (!fragment_.empty() && (!onlyMatching || matches(fragment_)))
     s += fragment_ + '\n';
   return s;
@@ -222,15 +243,16 @@ void Session::clear() {
   received_ = dropped_ = bufferBytes_ = 0;
   truncated_ = false;
 }
-bool Session::start(const Options& options, std::string* error) {
+bool Session::start(const Options &options, std::string *error) {
   if (options.passwordAuthentication) {
-    if (error) *error = "Password mode requires startPassword";
+    if (error)
+      *error = "Password mode requires startPassword";
     return false;
   }
   return startImpl(options, {}, error);
 }
-bool Session::startPassword(const Options& options, std::string password,
-                            std::string* error) {
+bool Session::startPassword(const Options &options, std::string password,
+                            std::string *error) {
   auto o = options;
   o.passwordAuthentication = true;
   if (password.empty() || password.size() > 1024 ||
@@ -243,14 +265,15 @@ bool Session::startPassword(const Options& options, std::string password,
   }
 #ifdef _WIN32
   eraseSecret(password);
-  if (error) *error = "SSH password mode requires POSIX sshpass";
+  if (error)
+    *error = "SSH password mode requires POSIX sshpass";
   return false;
 #else
   return startImpl(o, std::move(password), error);
 #endif
 }
 bool Session::startImpl(Options options, std::string password,
-                        std::string* error) {
+                        std::string *error) {
   if (!validate(options, error)) {
     eraseSecret(password);
     return false;
@@ -263,10 +286,11 @@ bool Session::startImpl(Options options, std::string password,
   try {
     thread_ = std::thread(&Session::worker, this, std::move(options),
                           std::move(password));
-  } catch (const std::exception& e) {
+  } catch (const std::exception &e) {
     eraseSecret(password);
     running_ = false;
-    if (error) *error = e.what();
+    if (error)
+      *error = e.what();
     return false;
   }
   return true;
@@ -275,9 +299,11 @@ void Session::stop() {
   stopping_ = true;
 #ifndef _WIN32
   const auto pid = processId_.load();
-  if (pid > 0) kill(-pid, SIGTERM);
+  if (pid > 0)
+    kill(-pid, SIGTERM);
 #endif
-  if (thread_.joinable()) thread_.join();
+  if (thread_.joinable())
+    thread_.join();
   running_ = false;
 }
 void Session::worker(Options options, std::string password) {
@@ -299,13 +325,15 @@ void Session::worker(Options options, std::string password) {
       running_ = false;
       return;
     }
-    password += '\n';  // <= 1025 bytes, below POSIX pipe buffer on supported
-                       // Linux hosts.
+    password += '\n'; // <= 1025 bytes, below POSIX pipe buffer on supported
+                      // Linux hosts.
     size_t sent = 0;
     while (sent < password.size()) {
       auto n = write(secret[1], password.data() + sent, password.size() - sent);
-      if (n < 0 && errno == EINTR) continue;
-      if (n <= 0) break;
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n <= 0)
+        break;
       sent += static_cast<size_t>(n);
     }
     bool ok = sent == password.size();
@@ -323,16 +351,17 @@ void Session::worker(Options options, std::string password) {
   } else
     eraseSecret(password);
   auto args = sshArguments(options);
-  const char* program = options.passwordAuthentication ? "sshpass" : "ssh";
+  const char *program = options.passwordAuthentication ? "sshpass" : "ssh";
   int passwordFd = 9;
   while (passwordFd == secret[0] || passwordFd == pipes[0] ||
          passwordFd == pipes[1])
     ++passwordFd;
   if (options.passwordAuthentication)
     args.insert(args.begin(), {"-d", std::to_string(passwordFd), "ssh"});
-  std::vector<char*> argv;
-  argv.push_back(const_cast<char*>(program));
-  for (auto& arg : args) argv.push_back(&arg[0]);
+  std::vector<char *> argv;
+  argv.push_back(const_cast<char *>(program));
+  for (auto &arg : args)
+    argv.push_back(&arg[0]);
   argv.push_back(nullptr);
   posix_spawn_file_actions_t actions;
   posix_spawn_file_actions_init(&actions);
@@ -356,7 +385,8 @@ void Session::worker(Options options, std::string password) {
   posix_spawnattr_destroy(&attr);
   posix_spawn_file_actions_destroy(&actions);
   close(pipes[1]);
-  if (secret[0] >= 0) close(secret[0]);
+  if (secret[0] >= 0)
+    close(secret[0]);
   if (status != 0) {
     close(pipes[0]);
     setStatus(std::string(program) + " spawn failed: " + std::strerror(status) +
@@ -375,10 +405,12 @@ void Session::worker(Options options, std::string password) {
     p.events = POLLIN;
     const auto wait = poll(&p, 1, 150);
     if (wait < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       break;
     }
-    if (wait == 0) continue;
+    if (wait == 0)
+      continue;
     if (p.revents & POLLIN) {
       char b[4096];
       const auto got = read(pipes[0], b, sizeof(b));
@@ -404,10 +436,12 @@ void Session::worker(Options options, std::string password) {
     kill(-pid, SIGTERM);
     for (int i = 0; i < 20; ++i) {
       waited = waitpid(pid, &code, WNOHANG);
-      if (waited == pid) break;
+      if (waited == pid)
+        break;
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
-    if (waited != pid) kill(-pid, SIGKILL);
+    if (waited != pid)
+      kill(-pid, SIGKILL);
   }
   if (waited != pid) {
     do {
@@ -431,10 +465,9 @@ void Session::worker(Options options, std::string password) {
 #else
   (void)options;
   eraseSecret(password);
-  setStatus(
-      "Remote journal transport currently requires POSIX/OpenSSH; Windows host "
-      "support is not yet available");
+  setStatus("Remote journal transport currently requires POSIX/OpenSSH; "
+            "Windows host support is not yet available");
 #endif
   running_ = false;
 }
-}  // namespace dodev::journal
+} // namespace dodev::journal
