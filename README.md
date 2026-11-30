@@ -177,3 +177,7 @@ The host rejects a legacy Remote Journal module that exposes the two separate Wo
 In the QR Code workspace, enter text or a supported file/folder payload and click Generate. In the generated QR Preview editor tab click **Save PNG As...**. Choose a destination and confirm replacement if necessary. Each preview saves its original encoded PNG bytes. Cancelling leaves the file system untouched. The optional direct export field remains available.
 
 See [Alpha 16 upgrade instructions](docs/ALPHA16_JOURNAL_QR.md).
+
+## Alpha 17 — Independent IntelliSense plugin
+
+Adds the 13th V2 plugin, offline keyword/identifier completion, persistent SQLite indexing, native completion popup and a generic size-checked completion API. See [Alpha 17 documentation](docs/ALPHA17_INTELLISENSE.md). Semantic LSP is not included in this initial version.

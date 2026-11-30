@@ -103,8 +103,20 @@ public:
             h_->focus_output(h_->context, v));
   }
   void linkOutput(ViewId parent, ViewId child) {
-    require(h_->size >= sizeof(Dodev2Host) && h_->link_output &&
-            h_->link_output(h_->context, parent, child));
+    require(h_->size >= offsetof(Dodev2Host, publish_completions) &&
+            h_->link_output && h_->link_output(h_->context, parent, child));
+  }
+  bool supportsCompletion() const {
+    return h_->size >= offsetof(Dodev2Host, publish_completions) +
+                           sizeof(h_->publish_completions) &&
+           h_->publish_completions;
+  }
+  void publishCompletions(const std::vector<std::string> &items) {
+    std::vector<const char *> ptrs;
+    for (auto &i : items)
+      ptrs.push_back(i.c_str());
+    require(supportsCompletion() &&
+            h_->publish_completions(h_->context, ptrs.data(), ptrs.size()));
   }
   void statusField(ViewId v, const std::string &id, const std::string &value) {
     control(v, DODEV2_STATUS_FIELD, id, {}, value);

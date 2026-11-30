@@ -802,6 +802,67 @@ class Frame : public wxFrame, public wxEventFilter {
       e->PopupMenu(&m);
     });
   }
+  // The host owns the native popup; plugins only supply identifiers.
+  void requestCompletion(wxStyledTextCtrl *e, bool manual) {
+    if (e != active() || !host_.hasCompletionProviders() || e->GetReadOnly() ||
+        e->GetSelectionStart() != e->GetSelectionEnd())
+      return;
+    auto pos = e->GetCurrentPos();
+    auto start = pos;
+    auto identifier = [](int ch) {
+      return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+             (ch >= '0' && ch <= '9') || ch == '_';
+    };
+    while (start > 0 && identifier(e->GetCharAt(start - 1)))
+      --start;
+    if (pos - start > 128 || (!manual && pos == start &&
+                              (start < 2 || e->GetCharAt(start - 1) != ':' ||
+                               e->GetCharAt(start - 2) != ':'))) {
+      if (e->AutoCompActive())
+        e->AutoCompCancel();
+      return;
+    }
+    auto prefix = S(e->GetTextRange(start, pos));
+    std::string qualifier;
+    if (start >= 2 && e->GetCharAt(start - 1) == ':' &&
+        e->GetCharAt(start - 2) == ':') {
+      auto q = start - 2;
+      while (q > 0 &&
+             (identifier(e->GetCharAt(q - 1)) || e->GetCharAt(q - 1) == ':'))
+        --q;
+      qualifier = S(e->GetTextRange(q, start - 2));
+    }
+    // Bounded snapshot around the caret; avoids copying multi-MB documents on
+    // each key.
+    auto lo = e->PositionFromLine(std::max(0, e->LineFromPosition(pos) - 300));
+    auto hi = std::min(e->GetTextLength(), lo + 65536);
+    if (hi < pos) {
+      lo = std::max(0, pos - 32768);
+      hi = std::min(e->GetTextLength(), pos + 32768);
+    }
+    auto snapshot = S(e->GetTextRange(lo, hi));
+    auto items =
+        host_.complete(prefix, qualifier, dodev::syntax::detect(docs_.at(e)),
+                       manual, &snapshot);
+    if (items.empty()) {
+      if (e->AutoCompActive())
+        e->AutoCompCancel();
+      return;
+    }
+    std::string list;
+    for (const auto &item : items) {
+      if (!list.empty())
+        list += ' ';
+      list += item;
+    }
+    e->AutoCompSetSeparator(' ');
+    e->AutoCompSetIgnoreCase(false);
+    e->AutoCompSetChooseSingle(false);
+    e->AutoCompSetAutoHide(true);
+    e->AutoCompSetDropRestOfWord(true);
+    e->AutoCompSetMaxHeight(12);
+    e->AutoCompShow(pos - start, W(list));
+  }
   void setup(wxStyledTextCtrl *e, const fs::path &p) {
     e->SetCodePage(wxSTC_CP_UTF8);
     e->SetMarginType(0, wxSTC_MARGIN_NUMBER);
@@ -816,6 +877,20 @@ class Frame : public wxFrame, public wxEventFilter {
     if (auto *syn = dynamic_cast<SyntaxEditor *>(e))
       syn->setLanguage(dodev::syntax::detect(p));
     theme(e);
+    e->Bind(wxEVT_STC_CHARADDED, [this, e](wxStyledTextEvent &event) {
+      if (!closing_)
+        requestCompletion(e, false);
+      event.Skip();
+    });
+    e->Bind(wxEVT_KEY_DOWN, [this, e](wxKeyEvent &event) {
+      if (event.GetKeyCode() == WXK_SPACE && event.ControlDown() &&
+          !event.AltDown() && !event.ShiftDown() &&
+          host_.hasCompletionProviders()) {
+        requestCompletion(e, true);
+        return;
+      }
+      event.Skip();
+    });
   }
   void newFile() {
     auto *e = new SyntaxEditor(editor_, wxID_ANY);
@@ -2194,7 +2269,7 @@ class Frame : public wxFrame, public wxEventFilter {
     add(m["Help"], "Documentation",
         [] { wxLaunchDefaultBrowser("https://simpletransaction.com/editor"); });
     add(m["About"], "About DoDevEditor", [this] {
-      wxMessageBox("DoDevEditor 6.0 alpha.16 — SDK V2 foundation", "About",
+      wxMessageBox("DoDevEditor 6.0 alpha.17 — SDK V2 foundation", "About",
                    wxOK, this);
     });
     std::map<std::string, std::string> last;

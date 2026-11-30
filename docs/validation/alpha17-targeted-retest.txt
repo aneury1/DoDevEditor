@@ -1,0 +1,12 @@
+Internal ctest changing into directory: /mnt/data/intelli_build
+Test project /mnt/data/intelli_build
+    Start  1: intellisense_engine
+1/3 Test  #1: intellisense_engine ..............   Passed    0.03 sec
+    Start 12: v2_plugin_suite
+2/3 Test #12: v2_plugin_suite ..................   Passed    0.08 sec
+    Start 28: v2_intellisense
+3/3 Test #28: v2_intellisense ..................   Passed    0.05 sec
+
+100% tests passed, 0 tests failed out of 3
+
+Total Test time (real) =   0.17 sec

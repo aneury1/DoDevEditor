@@ -1,0 +1,1 @@
+{"id":"com.dodev.intellisense","name":"IntelliSense","version":"1.0.0-alpha.1","sdkVersion":2,"entry":{"linux":"intellisense.so","windows":"intellisense.dll","macos":"intellisense.dylib"}}

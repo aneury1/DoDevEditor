@@ -78,6 +78,10 @@ struct Dodev2Host {
   /* Optional additive extensions, guarded by size. */
   int (*focus_output)(void *, Dodev2View);
   int (*link_output)(void *, Dodev2View, Dodev2View);
+  /* Synchronous completion response: only during editor.completion_requested.
+   * Items are UTF-8 identifier strings, copied by the host. No GUI dependency.
+   */
+  int (*publish_completions)(void *, const char *const *, size_t);
 };
 typedef struct Dodev2Plugin {
   uint32_t abi, size;

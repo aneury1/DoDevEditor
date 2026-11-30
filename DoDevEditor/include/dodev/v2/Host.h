@@ -67,6 +67,10 @@ class Host {
   Dodev2View lastOutputOpen_ = 0;
   std::map<Dodev2View, Dodev2View> outputParents_;
   bool valuesChanged_ = false;
+  bool completing_ = false;
+  std::string completionPrefix_, completionQualifier_, completionLanguage_,
+      completionTrigger_, completionText_;
+  std::vector<std::string> completionItems_;
   void remove(const std::string &);
   bool destroyView(Dodev2View); // Internal workspace lifecycle only.
   bool submitJob(const std::string &, Dodev2View, Dodev2JobWork,
@@ -114,6 +118,11 @@ public:
   }
   bool documentDirty() const { return documentDirty_; }
   void emit(const std::string &, const std::string &);
+  bool hasCompletionProviders() const;
+  std::vector<std::string> complete(const std::string &prefix,
+                                    const std::string &qualifier,
+                                    const std::string &language, bool manual,
+                                    const std::string *snapshot = nullptr);
   const auto &views() const { return views_; }
   const auto &commands() const { return commands_; }
   const auto &menus() const { return menus_; }

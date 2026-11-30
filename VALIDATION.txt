@@ -55,3 +55,14 @@ in this environment: wxFileDialog rendering, actual Linux native GUI compilation
 Windows MSVC/MinGW compilation and Windows runtime remain unverified. The native
 build workflow and Windows presets are retained. The existing POSIX-only SSH
 transport is unchanged. No SDK ABI layout changes.
+
+Alpha 17: Linux headless build completed, including all 13 bundled plugin
+modules; 28/28 CTest tests passed. Standalone IntelliSense compiled against
+an independently installed SDK; its engine test passed. Targeted integration
+retest verifies index report opening/closing in addition to provider registration,
+workspace indexing, request-scoped snapshots, manual/automatic completion and
+unload. The existing native Linux/MSVC/MinGW workflow is retained but has not
+been executed here. wxWidgets development files and Windows compilers are absent.
+Native popup interaction and Windows DLL execution remain unverified. Initial
+plugin implements lexical completion; LSP, snippets and semantic navigation are
+not included. Existing Remote Journal POSIX-only transport is unchanged.

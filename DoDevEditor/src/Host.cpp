@@ -449,6 +449,28 @@ struct Host::Instance {
         return 1;
       });
     };
+    table.publish_completions = [](void *c, const char *const *items,
+                                   size_t count) -> int {
+      return safe(0, [&]() {
+        auto &x = *static_cast<Instance *>(c);
+        auto &h = x.host;
+        if (x.stopping || !h.completing_ || count > 512 || (!items && count))
+          return 0;
+        for (size_t i = 0; i < count && h.completionItems_.size() < 2048; ++i) {
+          auto word = str(items[i]);
+          if (word.empty() || word.size() > 128 ||
+              word.compare(0, h.completionPrefix_.size(),
+                           h.completionPrefix_) != 0 ||
+              !std::all_of(word.begin(), word.end(), [](unsigned char ch) {
+                return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                       (ch >= '0' && ch <= '9') || ch == '_';
+              }))
+            continue;
+          h.completionItems_.push_back(std::move(word));
+        }
+        return 1;
+      });
+    };
     table.log = [](void *c, const char *m) {
       safe(0, [&]() {
         auto &x = *static_cast<Instance *>(c);
@@ -473,7 +495,7 @@ Host::Host(fs::path h) : home_(std::move(h)) { selectTheme(themeName_); }
 std::string Host::metadata(const std::string &k,
                            const std::string &owner) const {
   if (k == "application.version")
-    return "6.0.0-alpha.16";
+    return "6.0.0-alpha.17";
   if (k == "application.name")
     return "DoDevEditor";
   if (k == "application.sdkVersion")
@@ -484,6 +506,16 @@ std::string Host::metadata(const std::string &k,
     return pathToUtf8(workspace_);
   if (k == "workspace.storage")
     return pathToUtf8(projectStorage_);
+  if (k == "completion.prefix")
+    return completing_ ? completionPrefix_ : std::string{};
+  if (k == "completion.qualifier")
+    return completing_ ? completionQualifier_ : std::string{};
+  if (k == "completion.language")
+    return completing_ ? completionLanguage_ : std::string{};
+  if (k == "completion.document_text")
+    return completing_ ? completionText_ : std::string{};
+  if (k == "completion.trigger")
+    return completing_ ? completionTrigger_ : std::string{};
   if (k == "document.path")
     return document_;
   if (k == "document.text")
@@ -735,6 +767,7 @@ bool Host::destroyView(Dodev2View v) {
   return true;
 }
 bool Host::pollViews() {
+  AllowJobs allow(allowJobs_);
   valuesChanged_ = false;
   if (std::any_of(subscriptions_.begin(), subscriptions_.end(),
                   [](const auto &s) { return s.event == "ui.tick"; }))
@@ -858,6 +891,42 @@ void Host::emit(const std::string &e, const std::string &v) {
       if (!s.fn(s.data, e.c_str(), v.c_str()))
         logs_.push_back(s.owner + ": event failed: " + e);
     }
+}
+bool Host::hasCompletionProviders() const {
+  return std::any_of(
+      subscriptions_.begin(), subscriptions_.end(),
+      [](const auto &s) { return s.event == "editor.completion_requested"; });
+}
+std::vector<std::string> Host::complete(const std::string &prefix,
+                                        const std::string &qualifier,
+                                        const std::string &language,
+                                        bool manual,
+                                        const std::string *snapshot) {
+  if (completing_ || !documentAvailable_ || !hasCompletionProviders())
+    return {};
+  completionPrefix_ = prefix;
+  completionQualifier_ = qualifier;
+  completionLanguage_ = language;
+  completionTrigger_ = manual ? "manual" : "automatic";
+  completionItems_.clear();
+  completionText_ = snapshot ? *snapshot : documentText_;
+  completing_ = true;
+  struct Reset {
+    bool &flag;
+    std::string &text;
+    ~Reset() {
+      flag = false;
+      text.clear();
+    }
+  } reset{completing_, completionText_};
+  emit("editor.completion_requested", prefix);
+  std::sort(completionItems_.begin(), completionItems_.end());
+  completionItems_.erase(
+      std::unique(completionItems_.begin(), completionItems_.end()),
+      completionItems_.end());
+  if (completionItems_.size() > 200)
+    completionItems_.resize(200);
+  return std::move(completionItems_);
 }
 std::vector<std::string> Host::pluginIds() const {
   std::vector<std::string> r;
