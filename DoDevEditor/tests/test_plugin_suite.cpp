@@ -1,8 +1,11 @@
 #include <chrono>
 #include <dodev/v2/Discovery.h>
 #include <dodev/v2/Host.h>
+#include <dodev/v2/PngExport.h>
+#include <dodev/v2/Utf8Path.h>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <thread>
 using namespace dodev::v2;
@@ -42,6 +45,34 @@ int main(int argc, char **argv) {
     CHECK(host.setValue(qr, "text", "Hello V2"));
     CHECK(host.execute("qr.generate", qr));
     CHECK(value(view("qr.preview"), "qr").rfind("89504e470d0a1a0a", 0) == 0);
+    auto firstQr = view("qr.preview");
+    auto firstHex = value(firstQr, "qr");
+    CHECK(host.setValue(qr, "text", "Second QR"));
+    CHECK(host.execute("qr.generate", qr));
+    Dodev2View secondQr = 0;
+    for (auto &x : host.views())
+      if (x.second.factory == "qr.preview" && x.first != firstQr)
+        secondQr = x.first;
+    CHECK(secondQr);
+    auto secondHex = value(secondQr, "qr");
+    CHECK(firstHex != secondHex);
+    CHECK(value(firstQr, "qr") == firstHex);
+    auto png = base / pathFromUtf8("QR \xc3\xa9.png");
+    savePngHex(png, firstHex);
+    auto readPng = [&]() {
+      std::ifstream f(png, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    CHECK(readPng() == decodePngHex(firstHex));
+    bool failed = false;
+    try {
+      savePngHex(png, "invalid");
+    } catch (const std::exception &) {
+      failed = true;
+    }
+    CHECK(failed && readPng() == decodePngHex(firstHex));
+    savePngHex(png, secondHex);
+    CHECK(readPng() == decodePngHex(secondHex));
     auto src = base / "workspace" / "readme.md";
     host.document(src.string(), "# Hello V2\n", true);
     CHECK(host.execute("preview.active"));
@@ -57,7 +88,7 @@ int main(int argc, char **argv) {
     CHECK(host.jobCount() == 0);
     CHECK(value(view("symbols.workspace"), "symbols").find("example") !=
           std::string::npos);
-    auto filters = view("journal.filters");
+    auto filters = view("journal.workspace");
     CHECK(host.execute("journal.apply", filters));
     for (auto &id : host.pluginIds())
       CHECK(host.unload(id));

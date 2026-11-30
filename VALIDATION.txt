@@ -17,3 +17,41 @@ Alpha 9: Linux headless Release build; 12 plugin modules; 22/22 CTest tests pass
 Alpha 10: Linux incremental headless build, 22/22 CTest tests passed. Native GUI and Windows unverified. See docs/ALPHA10_WORKSPACE_TABS.md.
 
 Alpha 11: Linux clean Release headless build, 23/23 CTest tests passed, including v2_recent_history. Native GUI and Windows unverified. See docs/ALPHA11_RECENT_HISTORY.md.
+Alpha 12: Linux incremental Release headless build against Alpha 11 baseline, 25/25 CTest tests passed twice (second pass after provider lifecycle cleanup); 12 bundled plugin libraries present. New tests: startup-path resolution and actual HTTP fixture for local/authenticated Chat Completions. Native wxWidgets, Windows, live llama.cpp and cloud providers unverified. See docs/ALPHA12_STARTUP_AI.md.
+
+Alpha 13: Linux Release headless build of all 12 bundled plugins; 25/25 CTest
+regressions passed. The expanded AI fixture compares displayed JSON with actual
+HTTP request bytes, verifies live progress on a deliberately delayed response,
+reopen/reuse, HTTP 429 and cancellation, and checks that credentials and chat
+replies are not persisted by diagnostics. The read-only view diff regression
+also passed. No SDK ABI layout changes. Native wxWidgets compilation, Windows
+execution and live AI provider connections remain unverified.
+See docs/ALPHA13_AI_REQUEST_OUTPUT.md.
+
+Alpha 14: Linux headless CMake build of all 12 bundled plugin modules; 25/25
+CTest tests passed, including the expanded Remote Journal integration fixture
+(merged workspace, live filters, invalid regex, simultaneous SSH fixture captures,
+payload tab reuse, isolation and cleanup). GTK3 runtime regression under Xvfb
+passed all 28 palettes across 7 native widget types using the same installed CSS
+provider. Native wxWidgets development libraries are not installed, so the full
+GUI build and native AUI tab-geometry regression were not run; visual flicker
+and native Windows behavior remain unverified. Live SSH was not exercised.
+See docs/ALPHA14_REMOTE_JOURNAL_THEME.md.
+
+Alpha 15: Linux Debug headless build, all 12 plugins compiled; 25/25 CTest
+regressions passed. Corrected GTK function symbols confirmed in local GTK3
+runtime. Full GUI and Windows compilation not verified locally (missing wxWidgets
+development headers and Windows toolchains). Native CI workflow supplied but not
+run here. Remote Journal live transport remains POSIX-only.
+See docs/ALPHA15_NATIVE_BUILD.md.
+
+Alpha 16: Linux Release headless build completed; all 12 bundled plugin modules
+compiled and 26/26 CTest tests passed. The new journal upgrade fixture verifies
+rejection of the old split-tab binary, cleanup, explicit replacement and singleton
+workspace behavior. The plugin suite verifies byte-identical PNG saves for two
+independent previews, Unicode file paths and rejection before truncation for
+invalid input. Native wxWidgets headers/libraries and Windows compiler are absent
+in this environment: wxFileDialog rendering, actual Linux native GUI compilation,
+Windows MSVC/MinGW compilation and Windows runtime remain unverified. The native
+build workflow and Windows presets are retained. The existing POSIX-only SSH
+transport is unchanged. No SDK ABI layout changes.

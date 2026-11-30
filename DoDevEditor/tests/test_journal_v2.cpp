@@ -49,8 +49,9 @@ int main(int argc, char **argv) {
     auto set = [&](Dodev2View v, const std::string &k, const std::string &s) {
       CHECK(host.setValue(v, k, s));
     };
-    auto f = view("journal.filters");
-    auto w = view("journal.workspace");
+    auto f = view("journal.workspace");
+    auto w = f;
+    CHECK(host.workspaceFactories().size() == 1);
     CHECK(!host.setValue(w, "auth", "Invalid"));
     CHECK(decodeTable(value(f, "rules")).rows.empty());
     CHECK(host.execute("journal.rule.add", f));
@@ -127,8 +128,8 @@ int main(int argc, char **argv) {
     auto capture = view("journal.capture");
     for (int i = 0; i < 100; ++i) {
       std::this_thread::sleep_for(std::chrono::milliseconds(20));
-      CHECK(host.execute("journal.refresh", capture));
-      if (value(capture, "logs").find("fixture failure") != std::string::npos)
+      host.pollViews();
+      if (value(capture, "logs").find("fixture success") != std::string::npos)
         break;
     }
     CHECK(value(capture, "logs").find("fixture failure") != std::string::npos);
@@ -137,18 +138,69 @@ int main(int argc, char **argv) {
     auto rows = decodeTable(value(capture, "logs")).rows;
     CHECK(!rows.empty() && rows[0].foreground == "#FFFFFF" &&
           rows[0].background == "#804000");
+    CHECK(rows.size() == 2);
+    CHECK(host.selectRow(capture, "logs", rows[0].id));
+    auto output = host.takeOutputOpenRequest();
+    CHECK(output && value(output, "payload") == "fixture failure");
+    CHECK(host.selectRow(capture, "logs", rows[1].id));
+    CHECK(host.takeOutputOpenRequest() == output &&
+          value(output, "payload") == "fixture success");
+    set(capture, "quickPayload", "FAIL");
+    CHECK(host.pollViews());
+    CHECK(decodeTable(value(capture, "logs")).rows.size() == 1);
+    set(capture, "quickMode", "Regex");
+    set(capture, "quickPayload", "[");
+    CHECK(host.execute("journal.quick.apply", capture));
+    CHECK(value(capture, "status").find("regular expression") !=
+          std::string::npos);
+    CHECK(decodeTable(value(capture, "logs")).rows.size() == 1);
+    set(capture, "quickPayload", "success$");
+    set(capture, "quickApp", "app2");
+    CHECK(host.execute("journal.quick.apply", capture));
+    CHECK(decodeTable(value(capture, "logs")).rows[0].id == rows[1].id);
+    set(capture, "quickFrom", "2030-01-01");
+    CHECK(host.execute("journal.quick.apply", capture));
+    CHECK(decodeTable(value(capture, "logs")).rows.empty());
+    CHECK(host.execute("journal.quick.clear", capture));
+    CHECK(decodeTable(value(capture, "logs")).rows.size() == 2);
+    set(w, "password", "fixture-password-78");
+    CHECK(host.execute("journal.start", w));
+    auto second = view("journal.capture");
+    CHECK(second != capture);
+    for (int i = 0; i < 100; ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      host.pollViews();
+      if (value(second, "logs").find("fixture success") != std::string::npos)
+        break;
+    }
+    CHECK(host.selectRow(second, "logs", rows[0].id));
+    auto secondOutput = host.takeOutputOpenRequest();
+    CHECK(secondOutput != output &&
+          value(secondOutput, "payload") == "fixture failure");
+    CHECK(host.views().at(secondOutput).title ==
+          "Journal Payload #" + std::to_string(second));
+    CHECK(value(output, "payload") == "fixture success");
+    CHECK(host.close(second));
+    CHECK(!host.views().count(secondOutput) && host.views().count(output));
+    CHECK(host.close(output));
+    CHECK(host.selectRow(capture, "logs", rows[0].id));
+    auto reopened = host.takeOutputOpenRequest();
+    CHECK(reopened != output &&
+          value(reopened, "payload") == "fixture failure");
     CHECK(host.execute("journal.stop", capture));
+    CHECK(host.close(capture));
+    CHECK(!host.views().count(reopened));
 #else
     CHECK(value(w, "status").find("POSIX") != std::string::npos);
 #endif
     host.workspace(base / "other", true);
-    CHECK(decodeTable(value(view("journal.filters"), "rules")).rows.empty());
+    CHECK(decodeTable(value(view("journal.workspace"), "rules")).rows.empty());
     host.workspace(base / "project", true);
-    CHECK(decodeTable(value(view("journal.filters"), "rules")).rows.size() ==
+    CHECK(decodeTable(value(view("journal.workspace"), "rules")).rows.size() ==
           1);
     CHECK(host.unload("com.dodev.remotejournal"));
     CHECK(host.load(argv[1], error));
-    CHECK(decodeTable(value(view("journal.filters"), "rules")).rows.size() ==
+    CHECK(decodeTable(value(view("journal.workspace"), "rules")).rows.size() ==
           1);
     std::cout << "Journal graphical CRUD, JSON scope, password "
                  "clearing/profile, marker colors and lifecycle passed\n";

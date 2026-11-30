@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <dodev/sdk/TableData.h>
 #include <dodev/settings/Json.h>
 #include <dodev/v2/Host.h>
@@ -108,6 +109,8 @@ struct Host::Job {
   std::atomic<bool> cancelled{false}, done{false};
   bool discard = false, owned = false;
   std::thread thread;
+  std::chrono::steady_clock::time_point nextPoll =
+      std::chrono::steady_clock::now();
   Job(std::string o, Dodev2View v, Dodev2JobWork w, Dodev2JobFinish f,
       Dodev2JobDestroy d, void *p)
       : owner(std::move(o)), view(v), work(w), finish(f), destroy(d),
@@ -169,6 +172,23 @@ bool Host::pollJobs() {
   bool changed = false;
   for (size_t i = 0; i < jobs_.size();) {
     if (!jobs_[i]->done) {
+      auto &j = *jobs_[i];
+      const auto now = std::chrono::steady_clock::now();
+      if (!j.discard && now >= j.nextPoll && views_.count(j.view) &&
+          plugins_.count(j.owner)) {
+        j.nextPoll = now + std::chrono::milliseconds(500);
+        // Read-only progress observation on the host thread; no job submissions
+        // here.
+        const auto subscriptions = subscriptions_;
+        const auto view = std::to_string(j.view);
+        Guard g(dispatch_);
+        for (const auto &sub : subscriptions)
+          if (sub.owner == j.owner && sub.event == "job.poll") {
+            if (!sub.fn(sub.data, "job.poll", view.c_str()))
+              logs_.push_back(j.owner + ": job.poll callback failed");
+            changed = true;
+          }
+      }
       ++i;
       continue;
     }
@@ -277,7 +297,7 @@ struct Host::Instance {
         auto &x = *static_cast<Instance *>(c);
         auto i = x.host.views_.find(v);
         if (x.stopping || i == x.host.views_.end() || i->second.owner != x.id ||
-            !key(str(id)) || type < 1 || type > DODEV2_CHOICE)
+            !key(str(id)) || type < 1 || type > DODEV2_STATUS_FIELD)
           return 0;
         for (auto &w : i->second.controls)
           if (w.id == id)
@@ -403,6 +423,32 @@ struct Host::Instance {
         return int(x.host.pendingJobs(x.id, v));
       });
     };
+    table.focus_output = [](void *c, Dodev2View v) -> int {
+      return safe(0, [&]() {
+        auto &x = *static_cast<Instance *>(c);
+        auto i = x.host.views_.find(v);
+        if (x.stopping || i == x.host.views_.end() || i->second.owner != x.id ||
+            i->second.location != DODEV2_OUTPUT)
+          return 0;
+        x.host.lastOutputOpen_ = v;
+        return 1;
+      });
+    };
+    table.link_output = [](void *c, Dodev2View p, Dodev2View v) -> int {
+      return safe(0, [&]() {
+        auto &x = *static_cast<Instance *>(c);
+        auto a = x.host.views_.find(p), b = x.host.views_.find(v);
+        if (x.stopping || a == x.host.views_.end() ||
+            b == x.host.views_.end() || a->second.owner != x.id ||
+            b->second.owner != x.id || a->second.location != DODEV2_EDITOR ||
+            b->second.location != DODEV2_OUTPUT)
+          return 0;
+        if (!x.host.outputParents_.count(v))
+          b->second.title += " #" + std::to_string(p);
+        x.host.outputParents_[v] = p;
+        return 1;
+      });
+    };
     table.log = [](void *c, const char *m) {
       safe(0, [&]() {
         auto &x = *static_cast<Instance *>(c);
@@ -427,7 +473,7 @@ Host::Host(fs::path h) : home_(std::move(h)) { selectTheme(themeName_); }
 std::string Host::metadata(const std::string &k,
                            const std::string &owner) const {
   if (k == "application.version")
-    return "6.0.0-alpha.11";
+    return "6.0.0-alpha.16";
   if (k == "application.name")
     return "DoDevEditor";
   if (k == "application.sdkVersion")
@@ -535,9 +581,26 @@ bool Host::load(const fs::path &manifest, std::string &error) {
     for (auto &f : factories_)
       if (f.second.owner == id && f.second.location == DODEV2_WORKSPACE)
         initial.push_back(f.first);
+    if (id == "com.dodev.remotejournal" &&
+        (initial.size() != 1 || initial.front() != "journal.workspace" ||
+         factories_.at("journal.workspace").title != "Remote Journal"))
+      throw std::runtime_error(
+          "Obsolete Remote Journal binary (split workspace). Rebuild and "
+          "select the new plugin.json: " +
+          pathToUtf8(manifest));
     for (auto &f : initial)
       if (!open(f))
         throw std::runtime_error("Workspace factory failed");
+    if (id == "com.dodev.remotejournal") {
+      const auto v = open("journal.workspace");
+      const auto &controls = views_.at(v).controls;
+      for (const auto *k : {"host", "rules", "connect", "enabled"})
+        if (std::none_of(controls.begin(), controls.end(),
+                         [&](const auto &c) { return c.id == k; }))
+          throw std::runtime_error("Incomplete Remote Journal workspace. "
+                                   "Select the rebuilt plugin: " +
+                                   pathToUtf8(manifest));
+    }
     return true;
   } catch (const std::exception &e) {
     error = e.what();
@@ -570,6 +633,11 @@ void Host::remove(const std::string &id) {
         ++i;
   };
   maps(views_);
+  for (auto i = outputParents_.begin(); i != outputParents_.end();)
+    if (!views_.count(i->first) || !views_.count(i->second))
+      i = outputParents_.erase(i);
+    else
+      ++i;
   maps(commands_);
   maps(factories_);
 }
@@ -621,10 +689,13 @@ Dodev2View Host::open(const std::string &id, bool fresh) {
   auto i = factories_.find(id);
   if (i == factories_.end() || dispatch_ > 16)
     return 0;
-  if (!fresh)
+  if (!fresh || i->second.location == DODEV2_WORKSPACE)
     for (auto &v : views_)
-      if (v.second.factory == id)
+      if (v.second.factory == id) {
+        if (v.second.location == DODEV2_OUTPUT)
+          lastOutputOpen_ = v.first;
         return v.first;
+      }
   auto f = i->second;
   SlowOperation timing(home_ / "performance.log", "plugin.factory:" + id);
   auto n = next_++;
@@ -637,6 +708,8 @@ Dodev2View Host::open(const std::string &id, bool fresh) {
     logs_.push_back(f.owner + ": factory failed: " + id);
     return 0;
   }
+  if (f.location == DODEV2_OUTPUT)
+    lastOutputOpen_ = n;
   return n;
 }
 bool Host::close(Dodev2View v) {
@@ -648,9 +721,25 @@ bool Host::close(Dodev2View v) {
 bool Host::destroyView(Dodev2View v) {
   if (dispatch_ || !views_.erase(v))
     return false;
+  std::vector<Dodev2View> children;
+  for (auto &x : outputParents_)
+    if (x.second == v)
+      children.push_back(x.first);
+  outputParents_.erase(v);
+  for (auto child : children)
+    destroyView(child);
+  if (lastOutputOpen_ == v)
+    lastOutputOpen_ = 0;
   cancelJobs({}, v, true);
   emit("view.closed", std::to_string(v));
   return true;
+}
+bool Host::pollViews() {
+  valuesChanged_ = false;
+  if (std::any_of(subscriptions_.begin(), subscriptions_.end(),
+                  [](const auto &s) { return s.event == "ui.tick"; }))
+    emit("ui.tick", "");
+  return valuesChanged_;
 }
 bool Host::setValue(Dodev2View v, const std::string &k,
                     const std::string &val) {
@@ -668,15 +757,21 @@ bool Host::setValue(Dodev2View v, const std::string &k,
         return false;
       if (w.type == DODEV2_COLOR && !valid("color", val))
         return false;
+      if (w.value == val)
+        return true;
       if (w.type == DODEV2_TABLE) {
         try {
-          dodev::sdk::decodeTable(val);
+          auto rows = dodev::sdk::decodeTable(val);
+          if (i->second.factory != "journal.capture" ||
+              std::none_of(rows.rows.begin(), rows.rows.end(),
+                           [&](const auto &r) { return r.id == w.selection; }))
+            w.selection.clear();
         } catch (...) {
           return false;
         }
-        w.selection.clear();
       }
       w.value = val;
+      valuesChanged_ = true;
       return true;
     }
   return false;

@@ -20,9 +20,17 @@ int main() {
     CHECK(sameView(a, b));
     b.controls[0].value = "two";
     CHECK(!sameView(a, b));
+    CHECK(!sameView(a, b, true));
     b = a;
     b.controls[0].selection = "row";
     CHECK(!sameView(a, b));
+    a.controls[0].type = DODEV2_TEXT_VIEWER;
+    b = a;
+    b.controls[0].value = "updated";
+    CHECK(!sameView(a, b));
+    CHECK(sameView(a, b, true));
+    b.controls[0].label = "different";
+    CHECK(!sameView(a, b, true));
     auto job = background<int>([](const std::atomic<bool> &cancelled) {
       while (!cancelled)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

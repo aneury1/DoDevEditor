@@ -65,11 +65,12 @@ for palette in palettes:
     provider = provider_new()
     error = P()
     assert load(provider, css, len(css), C.byref(error)) and not error.value, f'CSS parsing failed: {palette}'
-    add(screen, provider, 801)
     if old:
-        remove(screen, old)
-        unref(old)
-    old = provider
+        assert load(old, css, len(css), C.byref(error)) and not error.value
+        unref(provider)
+    else:
+        add(screen, provider, 801)
+        old = provider
     flush()
     # The five generated rules are ordered by semantic surface type.
     rules = re.findall(rb'background-color: (#[0-9A-F]{6}); color: (#[0-9A-F]{6})', css)

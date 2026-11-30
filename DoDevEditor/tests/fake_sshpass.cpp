@@ -32,6 +32,9 @@ int main(int argc, char **argv) {
   std::cout
       << R"({"__REALTIME_TIMESTAMP":"1760000000000000","PRIORITY":"3","APP_ID":"APP1","MESSAGE":"fixture failure","_SYSTEMD_UNIT":"test.service"})"
       << '\n';
+  std::cout
+      << R"({"__REALTIME_TIMESTAMP":"1760000060000000","PRIORITY":"6","APP_ID":"APP2","MESSAGE":"fixture success","_SYSTEMD_UNIT":"other.service"})"
+      << '\n';
 #endif
   return 0;
 }

@@ -98,6 +98,17 @@ public:
     require(h_->control(h_->context, v, type, id.c_str(), label.c_str(),
                         val.c_str(), cmd.c_str()));
   }
+  void focusOutput(ViewId v) {
+    require(h_->size >= offsetof(Dodev2Host, link_output) && h_->focus_output &&
+            h_->focus_output(h_->context, v));
+  }
+  void linkOutput(ViewId parent, ViewId child) {
+    require(h_->size >= sizeof(Dodev2Host) && h_->link_output &&
+            h_->link_output(h_->context, parent, child));
+  }
+  void statusField(ViewId v, const std::string &id, const std::string &value) {
+    control(v, DODEV2_STATUS_FIELD, id, {}, value);
+  }
   void label(ViewId v, const std::string &id, const std::string &text) {
     control(v, DODEV2_LABEL, id, text);
   }
@@ -177,7 +188,7 @@ public:
     require(h_->replace_document(h_->context, text.c_str()));
   }
   bool supportsJobs() const {
-    return h_->size >= sizeof(Dodev2Host) && h_->submit_job &&
+    return h_->size >= offsetof(Dodev2Host, focus_output) && h_->submit_job &&
            h_->cancel_jobs && h_->jobs_pending;
   }
   bool jobsPending(ViewId view) const {

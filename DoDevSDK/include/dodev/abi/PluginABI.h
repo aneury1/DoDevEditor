@@ -43,7 +43,8 @@ enum Dodev2Control {
   DODEV2_PASSWORD,
   DODEV2_HTML,
   DODEV2_IMAGE,
-  DODEV2_CHOICE
+  DODEV2_CHOICE,
+  DODEV2_STATUS_FIELD
 };
 enum Dodev2Scope { DODEV2_GLOBAL = 1, DODEV2_PROJECT };
 struct Dodev2Host {
@@ -74,6 +75,9 @@ struct Dodev2Host {
                     Dodev2JobDestroy, void *);
   int (*cancel_jobs)(void *, Dodev2View);
   int (*jobs_pending)(void *, Dodev2View);
+  /* Optional additive extensions, guarded by size. */
+  int (*focus_output)(void *, Dodev2View);
+  int (*link_output)(void *, Dodev2View, Dodev2View);
 };
 typedef struct Dodev2Plugin {
   uint32_t abi, size;

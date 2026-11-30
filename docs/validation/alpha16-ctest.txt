@@ -1,0 +1,58 @@
+Internal ctest changing into directory: /tmp/dodev16-build
+Test project /tmp/dodev16-build
+      Start  1: v2_discovery
+ 1/26 Test  #1: v2_discovery .....................   Passed    0.00 sec
+      Start  2: v2_workspace_search
+ 2/26 Test  #2: v2_workspace_search ..............   Passed    0.00 sec
+      Start  3: v2_workspace_files
+ 3/26 Test  #3: v2_workspace_files ...............   Passed    0.00 sec
+      Start  4: v2_git_plugin
+ 4/26 Test  #4: v2_git_plugin ....................   Passed    0.12 sec
+      Start  5: v2_terminal
+ 5/26 Test  #5: v2_terminal ......................   Passed    0.05 sec
+      Start  6: v2_settings
+ 6/26 Test  #6: v2_settings ......................   Passed    0.00 sec
+      Start  7: v2_c_abi
+ 7/26 Test  #7: v2_c_abi .........................   Passed    0.00 sec
+      Start  8: v2_utf8_path
+ 8/26 Test  #8: v2_utf8_path .....................   Passed    0.00 sec
+      Start  9: v2_plugin_preferences
+ 9/26 Test  #9: v2_plugin_preferences ............   Passed    0.00 sec
+      Start 10: v2_host_lifecycle
+10/26 Test #10: v2_host_lifecycle ................   Passed    0.00 sec
+      Start 11: v2_plugin_suite
+11/26 Test #11: v2_plugin_suite ..................   Passed    0.14 sec
+      Start 12: v2_http_requests
+12/26 Test #12: v2_http_requests .................   Passed    1.36 sec
+      Start 13: v2_clang_format
+13/26 Test #13: v2_clang_format ..................   Passed    0.05 sec
+      Start 14: v2_async_terminal
+14/26 Test #14: v2_async_terminal ................   Passed    0.10 sec
+      Start 15: v2_responsiveness
+15/26 Test #15: v2_responsiveness ................   Passed    0.01 sec
+      Start 16: v2_theme_css
+16/26 Test #16: v2_theme_css .....................   Passed    0.00 sec
+      Start 17: v2_dependencies_installed
+17/26 Test #17: v2_dependencies_installed ........   Passed    0.55 sec
+      Start 18: v2_dependencies_missing
+18/26 Test #18: v2_dependencies_missing ..........   Passed    1.02 sec
+      Start 19: v2_dependencies_fallback
+19/26 Test #19: v2_dependencies_fallback .........   Passed    0.92 sec
+      Start 20: v2_syntax_rules
+20/26 Test #20: v2_syntax_rules ..................   Passed    0.00 sec
+      Start 21: v2_journal_filters_password
+21/26 Test #21: v2_journal_filters_password ......   Passed    0.05 sec
+      Start 22: v2_detached_launcher
+22/26 Test #22: v2_detached_launcher .............   Passed    2.87 sec
+      Start 23: v2_recent_history
+23/26 Test #23: v2_recent_history ................   Passed    0.00 sec
+      Start 24: v2_startup_path
+24/26 Test #24: v2_startup_path ..................   Passed    0.00 sec
+      Start 25: v2_ai_providers
+25/26 Test #25: v2_ai_providers ..................   Passed    4.16 sec
+      Start 26: v2_journal_upgrade
+26/26 Test #26: v2_journal_upgrade ...............   Passed    0.00 sec
+
+100% tests passed, 0 tests failed out of 26
+
+Total Test time (real) =  11.47 sec

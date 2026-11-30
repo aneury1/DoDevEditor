@@ -1,3 +1,4 @@
+#include <dodev/v2/StartupPath.h>
 #include <dodev/v2/Utf8Path.h>
 // Native frontend for the V2 host. No plugin-specific includes or linkage.
 #include "WxSyntaxSettings.h"
@@ -12,6 +13,7 @@
 #include <dodev/v2/Discovery.h>
 #include <dodev/v2/Host.h>
 #include <dodev/v2/PluginPreferences.h>
+#include <dodev/v2/PngExport.h>
 #include <dodev/v2/SlowOperation.h>
 #include <dodev/v2/ViewDiff.h>
 #include <dodev/v2/WorkspaceFiles.h>
@@ -234,6 +236,7 @@ class Frame : public wxFrame, public wxEventFilter {
       }
     });
   }
+  std::chrono::steady_clock::time_point nextViewPoll_{};
   void pollJobs() {
     for (auto *t : terminals_)
       t->poll();
@@ -241,7 +244,13 @@ class Frame : public wxFrame, public wxEventFilter {
         std::remove_if(retiredTerminals_.begin(), retiredTerminals_.end(),
                        [](const auto &t) { return t->finished(); }),
         retiredTerminals_.end());
-    if (host_.pollJobs())
+    bool changed = host_.pollJobs();
+    auto now = std::chrono::steady_clock::now();
+    if (now >= nextViewPoll_) {
+      nextViewPoll_ = now + std::chrono::milliseconds(350);
+      changed = host_.pollViews() || changed;
+    }
+    if (changed)
       refresh();
     pollSearch();
     pollIndex();
@@ -521,6 +530,12 @@ class Frame : public wxFrame, public wxEventFilter {
   std::map<wxStyledTextCtrl *, fs::path> docs_;
   std::map<Dodev2View, wxPanel *> pages_;
   std::map<Dodev2View, View> rendered_;
+  std::map<Dodev2View, std::map<std::string, wxTextCtrl *>> readOnlyControls_;
+  std::map<Dodev2View, std::map<std::string, wxListCtrl *>> tables_;
+  std::map<Dodev2View, std::map<std::string, std::vector<std::string>>>
+      tableRows_;
+  std::map<Dodev2View, std::map<std::string, wxChoice *>> choices_;
+  std::map<Dodev2View, std::map<std::string, wxCheckBox *>> checks_;
   std::map<wxPanel *, Dodev2View> reverse_;
   fs::path root_;
   bool refreshing_ = false;
@@ -528,6 +543,17 @@ class Frame : public wxFrame, public wxEventFilter {
     return wxColour(W(host_.roles().at(role)));
   }
   void theme(wxWindow *w) {
+    struct FreezeGuard {
+      wxWindow *w;
+      explicit FreezeGuard(wxWindow *p) : w(p) {
+        if (w)
+          w->Freeze();
+      }
+      ~FreezeGuard() {
+        if (w)
+          w->Thaw();
+      }
+    } freeze(w == this && !applyingTheme_ && IsShown() ? w : nullptr);
     struct Guard {
       bool &flag;
       bool previous;
@@ -566,8 +592,11 @@ class Frame : public wxFrame, public wxEventFilter {
     // Preserve the custom paint path of terminal/STC; native panels still need
     // an explicit background.
     if (!dynamic_cast<Tabs *>(w) && !dynamic_cast<SyntaxEditor *>(w)) {
-      w->SetBackgroundColour(color(role + ".background"));
-      w->SetForegroundColour(color(role + ".foreground"));
+      auto bg = color(role + ".background"), fg = color(role + ".foreground");
+      if (w->GetBackgroundColour() != bg)
+        w->SetBackgroundColour(bg);
+      if (w->GetForegroundColour() != fg)
+        w->SetForegroundColour(fg);
     }
     if (w != this && dynamic_cast<wxTopLevelWindow *>(w)) {
       auto *mgr = wxAuiManager::GetManager(w);
@@ -840,7 +869,7 @@ class Frame : public wxFrame, public wxEventFilter {
         return false;
     return true;
   }
-  void changeFolder(bool close, fs::path p = {}) {
+  void changeFolder(bool close, fs::path p = {}, bool usePreference = false) {
     bool local = false;
     if (!close) {
       if (p.empty()) {
@@ -853,13 +882,16 @@ class Frame : public wxFrame, public wxEventFilter {
         warn("Folder is unavailable: " + pathToUtf8(p));
         return;
       }
-      auto mode = wxMessageBox(
-          "Store workspace settings inside the project (.dodev)?\nNo = private "
-          "home directory",
-          "Workspace storage",
-          wxYES_NO | wxCANCEL |
-              (config_.localStorage ? wxYES_DEFAULT : wxNO_DEFAULT),
-          this);
+      auto mode =
+          usePreference
+              ? (config_.localStorage ? wxYES : wxNO)
+              : wxMessageBox(
+                    "Store workspace settings inside the project (.dodev)?\nNo "
+                    "= private home directory",
+                    "Workspace storage",
+                    wxYES_NO | wxCANCEL |
+                        (config_.localStorage ? wxYES_DEFAULT : wxNO_DEFAULT),
+                    this);
       if (mode == wxCANCEL)
         return;
       local = mode == wxYES;
@@ -1294,6 +1326,99 @@ class Frame : public wxFrame, public wxEventFilter {
           break;
         }
   }
+  // Update supported controls in place: live tables and payload/status changes
+  // must not rebuild notebook pages or steal focus from editable controls.
+  void fillTable(wxListCtrl *table, const View &v, const Control &c,
+                 bool initial = false) {
+    auto data = dodev::sdk::decodeTable(c.value);
+    auto &ids = tableRows_[v.id][c.id];
+    auto top = table->GetTopItem();
+    std::string topId = top >= 0 && size_t(top) < ids.size() ? ids[top] : "";
+    table->Freeze();
+    if (initial || size_t(table->GetColumnCount()) != data.columns.size()) {
+      table->ClearAll();
+      for (size_t j = 0; j < data.columns.size(); ++j)
+        table->InsertColumn(j, W(data.columns[j]));
+    } else {
+      table->DeleteAllItems();
+      for (size_t j = 0; j < data.columns.size(); ++j) {
+        wxListItem column;
+        column.SetText(W(data.columns[j]));
+        table->SetColumn(j, column);
+      }
+    }
+    ids.clear();
+    long restore = -1;
+    for (size_t j = 0; j < data.rows.size(); ++j) {
+      auto &row = data.rows[j];
+      ids.push_back(row.id);
+      table->InsertItem(j, row.cells.empty() ? wxString{} : W(row.cells[0]));
+      for (size_t k = 1; k < row.cells.size(); ++k)
+        table->SetItem(j, k, W(row.cells[k]));
+      if (!row.foreground.empty() || !row.background.empty()) {
+        auto bg = row.background.empty() ? color("table.background")
+                                         : wxColour(W(row.background));
+        auto fg = row.foreground.empty() ? color("table.foreground")
+                                         : wxColour(W(row.foreground));
+        table->SetItemBackgroundColour(j, bg);
+        table->SetItemTextColour(j, readableWx(fg, bg));
+      }
+      if (row.id == c.selection)
+        table->SetItemState(j, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+      if (row.id == topId)
+        restore = j;
+    }
+    if (initial)
+      for (size_t j = 0; j < data.columns.size(); ++j)
+        table->SetColumnWidth(j, v.factory == "journal.capture" && j == 4
+                                     ? 360
+                                     : wxLIST_AUTOSIZE_USEHEADER);
+    if (restore >= 0)
+      table->EnsureVisible(restore);
+    table->Thaw();
+  }
+  bool updateReadOnly(const View &next) {
+    auto old = rendered_.find(next.id);
+    if (old == rendered_.end())
+      return false;
+    auto structure = next;
+    for (size_t i = 0;
+         i < structure.controls.size() && i < old->second.controls.size();
+         ++i) {
+      structure.controls[i].value = old->second.controls[i].value;
+      structure.controls[i].selection = old->second.controls[i].selection;
+    }
+    if (!sameView(old->second, structure))
+      return false;
+    auto id = next.id;
+    for (size_t i = 0; i < next.controls.size(); ++i) {
+      auto &a = old->second.controls[i];
+      auto &b = next.controls[i];
+      if (a.value == b.value && a.selection == b.selection)
+        continue;
+      if (!readOnlyControls_[id].count(b.id) && !tables_[id].count(b.id) &&
+          !choices_[id].count(b.id) && !checks_[id].count(b.id))
+        return false;
+    }
+    for (size_t i = 0; i < next.controls.size(); ++i) {
+      auto &a = old->second.controls[i];
+      auto &b = next.controls[i];
+      if (a.value == b.value && a.selection == b.selection)
+        continue;
+      if (auto it = readOnlyControls_[id].find(b.id);
+          it != readOnlyControls_[id].end())
+        it->second->ChangeValue(W(b.value));
+      else if (auto it = tables_[id].find(b.id); it != tables_[id].end()) {
+        if (a.value != b.value)
+          fillTable(it->second, next, b);
+      } else if (auto it = choices_[id].find(b.id); it != choices_[id].end())
+        it->second->SetStringSelection(W(b.value));
+      else if (auto it = checks_[id].find(b.id); it != checks_[id].end())
+        it->second->SetValue(b.value == "true");
+    }
+    old->second = next;
+    return true;
+  }
   void refresh() {
     if (refreshing_)
       return;
@@ -1329,11 +1454,17 @@ class Frame : public wxFrame, public wxEventFilter {
         auto id = reverse_.at(p);
         auto next = host_.views().find(id);
         if (next != host_.views().end() && rendered_.count(id) &&
-            sameView(rendered_.at(id), next->second))
+            (sameView(rendered_.at(id), next->second) ||
+             updateReadOnly(next->second)))
           continue;
         reverse_.erase(p);
         pages_.erase(id);
         rendered_.erase(id);
+        readOnlyControls_.erase(id);
+        tables_.erase(id);
+        tableRows_.erase(id);
+        choices_.erase(id);
+        checks_.erase(id);
         n->DeletePage(i);
       }
     Dodev2View newest = 0, newOutput = 0;
@@ -1345,15 +1476,38 @@ class Frame : public wxFrame, public wxEventFilter {
         continue;
       auto *n = notebook(v.location);
       wxPanel *p =
-          v.controls.size() > 12
+          v.controls.size() >= 12 && v.factory != "journal.capture"
               ? static_cast<wxPanel *>(new wxScrolledWindow(
                     n, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL))
               : new wxPanel(n);
       if (auto *scroll = dynamic_cast<wxScrolledWindow *>(p))
         scroll->SetScrollRate(0, 12);
-      auto *s = new wxBoxSizer(wxVERTICAL);
-      p->SetSizer(s);
+      auto *mainSizer = new wxBoxSizer(wxVERTICAL);
+      p->SetSizer(mainSizer);
+      wxBoxSizer *quickRow = nullptr;
+      wxBoxSizer *buttons = nullptr;
       for (auto &c : v.controls) {
+        auto *s = mainSizer;
+        if (v.factory == "journal.capture") {
+          if (c.id == "quickPayload" || c.id == "quickFrom") {
+            quickRow = new wxBoxSizer(wxHORIZONTAL);
+            mainSizer->Add(quickRow, 0, wxEXPAND);
+          }
+          if (c.id.rfind("quick", 0) == 0 && quickRow) {
+            s = new wxBoxSizer(wxVERTICAL);
+            quickRow->Add(s, 1, wxEXPAND);
+          }
+          if (c.id == "applyQuick" || c.id == "filename") {
+            buttons = new wxBoxSizer(wxHORIZONTAL);
+            mainSizer->Add(buttons, 0, wxEXPAND);
+          }
+          if (c.id == "applyQuick" || c.id == "clearQuick" ||
+              c.id == "refresh" || c.id == "stop" || c.id == "filename" ||
+              c.id == "visible" || c.id == "export") {
+            s = new wxBoxSizer(wxVERTICAL);
+            buttons->Add(s, 1, wxEXPAND);
+          }
+        }
         if (c.type == DODEV2_LABEL)
           s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
         else if (c.type == DODEV2_BUTTON) {
@@ -1363,20 +1517,22 @@ class Frame : public wxFrame, public wxEventFilter {
                                     wxCommandEvent &) { run(cmd, id); });
         } else if (c.type == DODEV2_TEXT_FIELD ||
                    c.type == DODEV2_TEXT_VIEWER || c.type == DODEV2_TEXT_AREA ||
-                   c.type == DODEV2_PASSWORD) {
+                   c.type == DODEV2_PASSWORD || c.type == DODEV2_STATUS_FIELD) {
           if (!c.label.empty())
             s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
           auto *t = new wxTextCtrl(
               p, wxID_ANY, W(c.value), wxDefaultPosition, wxDefaultSize,
-              c.type == DODEV2_TEXT_VIEWER ? wxTE_MULTILINE | wxTE_READONLY
-              : c.type == DODEV2_TEXT_AREA ? wxTE_MULTILINE
-              : c.type == DODEV2_PASSWORD  ? wxTE_PASSWORD
-                                           : 0);
+              c.type == DODEV2_TEXT_VIEWER    ? wxTE_MULTILINE | wxTE_READONLY
+              : c.type == DODEV2_TEXT_AREA    ? wxTE_MULTILINE
+              : c.type == DODEV2_PASSWORD     ? wxTE_PASSWORD
+              : c.type == DODEV2_STATUS_FIELD ? wxTE_READONLY
+                                              : 0);
           s->Add(t,
                  c.type == DODEV2_TEXT_VIEWER || c.type == DODEV2_TEXT_AREA ? 1
                                                                             : 0,
                  wxALL | wxEXPAND, 5);
-          if (c.type != DODEV2_TEXT_VIEWER)
+          readOnlyControls_[v.id][c.id] = t;
+          if (c.type != DODEV2_TEXT_VIEWER && c.type != DODEV2_STATUS_FIELD)
             t->Bind(wxEVT_TEXT,
                     [this, t, id = v.id, key = c.id](wxCommandEvent &) {
                       syncInput(id, key, S(t->GetValue()));
@@ -1405,6 +1561,42 @@ class Frame : public wxFrame, public wxEventFilter {
           wxMemoryInputStream stream(bytes.data(), bytes.size());
           wxImage image(stream, wxBITMAP_TYPE_ANY);
           if (image.IsOk()) {
+            if (v.factory == "qr.preview" && c.id == "qr") {
+              auto *saveButton = new wxButton(p, wxID_ANY, "Save PNG As...");
+              s->Add(saveButton, 0, wxALL | wxALIGN_LEFT, 5);
+              saveButton->Bind(wxEVT_BUTTON, [this,
+                                              id = v.id](wxCommandEvent &) {
+                action([&] {
+                  auto it = host_.views().find(id);
+                  if (it == host_.views().end())
+                    return;
+                  auto control = std::find_if(
+                      it->second.controls.begin(), it->second.controls.end(),
+                      [](const auto &x) {
+                        return x.id == "qr" && x.type == DODEV2_IMAGE;
+                      });
+                  if (control == it->second.controls.end())
+                    return;
+                  auto hex = control->value;
+                  wxFileDialog d(this, "Save QR code", wxEmptyString,
+                                 "qrcode.png", "PNG image (*.png)|*.png",
+                                 wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+                  if (d.ShowModal() != wxID_OK)
+                    return;
+                  auto path = F(d.GetPath());
+                  if (path.extension().empty()) {
+                    path += ".png";
+                    if (fs::exists(path) &&
+                        wxMessageBox("Replace existing PNG?",
+                                     "Confirm overwrite",
+                                     wxYES_NO | wxICON_WARNING, this) != wxYES)
+                      return;
+                  }
+                  savePngHex(path, hex);
+                  SetStatusText(wxString("QR code saved: ") + P(path));
+                });
+              });
+            }
             auto *scroll = new wxScrolledWindow(p);
             auto *imageSizer = new wxBoxSizer(wxVERTICAL);
             imageSizer->Add(
@@ -1418,65 +1610,51 @@ class Frame : public wxFrame, public wxEventFilter {
             s->Add(new wxStaticText(p, wxID_ANY, "Image decode failed"), 0,
                    wxALL, 5);
         } else if (c.type == DODEV2_TABLE) {
-          auto data = dodev::sdk::decodeTable(c.value);
           auto *table =
               new wxListCtrl(p, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                              wxLC_REPORT | wxLC_SINGLE_SEL);
-          for (size_t j = 0; j < data.columns.size(); ++j)
-            table->InsertColumn(j, W(data.columns[j]));
-          std::vector<std::string> ids;
-          for (size_t j = 0; j < data.rows.size(); ++j) {
-            auto &row = data.rows[j];
-            ids.push_back(row.id);
-            if (!row.cells.empty()) {
-              table->InsertItem(j, W(row.cells[0]));
-              for (size_t k = 1; k < row.cells.size(); ++k)
-                table->SetItem(j, k, W(row.cells[k]));
-            }
-            if (!row.foreground.empty() || !row.background.empty()) {
-              auto bg = row.background.empty() ? color("table.background")
-                                               : wxColour(W(row.background));
-              auto fg = row.foreground.empty() ? color("table.foreground")
-                                               : wxColour(W(row.foreground));
-              table->SetItemBackgroundColour(j, bg);
-              table->SetItemTextColour(j, readableWx(fg, bg));
-            }
-            if (row.id == c.selection)
-              table->SetItemState(j, wxLIST_STATE_SELECTED,
-                                  wxLIST_STATE_SELECTED);
-          }
-          for (size_t j = 0; j < data.columns.size(); ++j)
-            table->SetColumnWidth(j, wxLIST_AUTOSIZE_USEHEADER);
+          tables_[v.id][c.id] = table;
+          fillTable(table, v, c, true);
+          if (v.factory == "journal.workspace")
+            table->SetMinSize(wxSize(-1, 180));
           s->Add(table, 1, wxALL | wxEXPAND, 5);
-          table->Bind(wxEVT_LIST_ITEM_SELECTED, [this, ids, id = v.id,
-                                                 key = c.id](wxListEvent &e) {
+          auto select = [this, id = v.id, key = c.id](wxListEvent &e) {
+            if (refreshing_)
+              return;
+            const bool activated =
+                e.GetEventType() == wxEVT_LIST_ITEM_ACTIVATED;
             auto index = e.GetIndex();
+            auto &ids = tableRows_[id][key];
             if (index < 0 || size_t(index) >= ids.size())
               return;
             auto row = ids[index];
-            CallAfter([this, id, key, row] {
+            CallAfter([this, id, key, row, activated] {
               action([&] {
-                if (host_.views().count(id) &&
+                if (closing_ || !host_.views().count(id))
+                  return;
+                if (!activated &&
                     std::any_of(host_.views().at(id).controls.begin(),
                                 host_.views().at(id).controls.end(),
                                 [&](const auto &c) {
-                                  return c.id == key && c.selection != row;
-                                }) &&
-                    host_.selectRow(id, key, row)) {
+                                  return c.id == key && c.selection == row;
+                                }))
+                  return;
+                host_.takeOutputOpenRequest();
+                if (host_.selectRow(id, key, row)) {
+                  auto requested = host_.takeOutputOpenRequest();
                   refresh();
-                  for (auto &view : host_.views())
-                    if (host_.views().count(id) &&
-                        view.second.location == DODEV2_OUTPUT &&
-                        view.second.owner == host_.views().at(id).owner &&
-                        pages_.count(view.first)) {
-                      showPane("output", true);
-                      output_->SetSelection(
-                          output_->FindTab(pages_.at(view.first)));
-                    }
+                  if (requested && pages_.count(requested)) {
+                    showPane("output", true);
+                    output_->SetSelection(
+                        output_->FindTab(pages_.at(requested)));
+                  }
                 }
               });
             });
-          });
+          };
+          table->Bind(wxEVT_LIST_ITEM_SELECTED, select);
+          if (v.factory == "journal.capture")
+            table->Bind(wxEVT_LIST_ITEM_ACTIVATED, select);
         } else if (c.type == DODEV2_CHOICE) {
           s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
           auto *choice = new wxChoice(p, wxID_ANY);
@@ -1485,6 +1663,7 @@ class Frame : public wxFrame, public wxEventFilter {
           while (std::getline(opts, item))
             choice->Append(W(item));
           choice->SetStringSelection(W(c.value));
+          choices_[v.id][c.id] = choice;
           s->Add(choice, 0, wxALL | wxEXPAND, 5);
           choice->Bind(wxEVT_CHOICE,
                        [this, choice, id = v.id, k = c.id](wxCommandEvent &) {
@@ -1493,6 +1672,7 @@ class Frame : public wxFrame, public wxEventFilter {
         } else if (c.type == DODEV2_CHECKBOX) {
           auto *b = new wxCheckBox(p, wxID_ANY, W(c.label));
           b->SetValue(c.value == "true");
+          checks_[v.id][c.id] = b;
           s->Add(b, 0, wxALL, 5);
           b->Bind(wxEVT_CHECKBOX,
                   [this, b, id = v.id, k = c.id](wxCommandEvent &) {
@@ -1532,15 +1712,19 @@ class Frame : public wxFrame, public wxEventFilter {
     if (focus && pages_.count(focus)) {
       auto *p = pages_[focus];
       auto *n = static_cast<Tabs *>(p->GetParent());
-      n->SetSelection(n->FindTab(p));
-    } else if (selected && editor_->FindTab(selected) != wxNOT_FOUND)
+      if (n->GetCurrentPage() != p)
+        n->SetSelection(n->FindTab(p));
+    } else if (selected && editor_->GetCurrentPage() != selected &&
+               editor_->FindTab(selected) != wxNOT_FOUND)
       editor_->SetSelection(editor_->FindTab(selected));
-    if (wsId && pages_.count(wsId))
+    if (wsId && pages_.count(wsId) &&
+        workspace_->GetCurrentPage() != pages_.at(wsId))
       workspace_->SetSelection(workspace_->FindTab(pages_.at(wsId)));
     if (newOutput && pages_.count(newOutput)) {
       showPane("output", true);
       output_->SetSelection(output_->FindTab(pages_.at(newOutput)));
-    } else if (outId && pages_.count(outId))
+    } else if (outId && pages_.count(outId) &&
+               output_->GetCurrentPage() != pages_.at(outId))
       output_->SetSelection(output_->FindTab(pages_.at(outId)));
     refreshing_ = false;
     updateDocument();
@@ -1550,11 +1734,17 @@ class Frame : public wxFrame, public wxEventFilter {
       SlowOperation timing(home_ / "performance.log", "command:" + cmd);
       updateDocument();
       auto *e = active();
+      host_.takeOutputOpenRequest();
       if (!host_.execute(cmd, v))
         warn("Plugin command failed: " + cmd);
       else
         applyDocument(e);
+      auto requested = host_.takeOutputOpenRequest();
       refresh();
+      if (requested && pages_.count(requested)) {
+        showPane("output", true);
+        output_->SetSelection(output_->FindTab(pages_.at(requested)));
+      }
     });
   }
   bool isLoaded(const std::string &id) {
@@ -1777,7 +1967,10 @@ class Frame : public wxFrame, public wxEventFilter {
           x.value = pending.at({x.owner, x.id});
         auto *&p = panels[x.owner];
         if (!p) {
-          p = new wxPanel(book);
+          auto *scrollPage = new wxScrolledWindow(
+              book, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
+          scrollPage->SetScrollRate(0, 12);
+          p = scrollPage;
           p->SetSizer(new wxBoxSizer(wxVERTICAL));
           book->AddPage(p, W(x.owner));
         }
@@ -1804,6 +1997,11 @@ class Frame : public wxFrame, public wxEventFilter {
           l->Add(c, 0, wxALL | wxEXPAND, 6);
           reads.push_back({x, [c] { return S(c->GetValue()); }});
         }
+      }
+      for (auto &page : panels) {
+        page.second->Layout();
+        if (auto *scrollPage = dynamic_cast<wxScrolledWindow *>(page.second))
+          scrollPage->FitInside();
       }
       theme(book);
     };
@@ -1996,7 +2194,7 @@ class Frame : public wxFrame, public wxEventFilter {
     add(m["Help"], "Documentation",
         [] { wxLaunchDefaultBrowser("https://simpletransaction.com/editor"); });
     add(m["About"], "About DoDevEditor", [this] {
-      wxMessageBox("DoDevEditor 6.0 alpha.11 — SDK V2 foundation", "About",
+      wxMessageBox("DoDevEditor 6.0 alpha.16 — SDK V2 foundation", "About",
                    wxOK, this);
     });
     std::map<std::string, std::string> last;
@@ -2027,6 +2225,17 @@ class Frame : public wxFrame, public wxEventFilter {
   }
 
 public:
+  void openStartup(const std::vector<std::string> &args) {
+    action([&] {
+      auto target = startupPath(args);
+      if (target.path.empty())
+        return;
+      if (target.folder)
+        changeFolder(false, target.path, true);
+      else
+        openFile(target.path);
+    });
+  }
   ~Frame() override {
     closing_ = true;
     if (filterInstalled_)
@@ -2041,7 +2250,7 @@ public:
       docking_.UnInit();
   }
   Frame()
-      : wxFrame(nullptr, wxID_ANY, "DoDevEditor 6.0 Alpha 11",
+      : wxFrame(nullptr, wxID_ANY, "DoDevEditor 6.0 Alpha 16",
                 wxDefaultPosition, wxSize(1100, 700)) {
     wxInitAllImageHandlers();
     try {
@@ -2176,8 +2385,12 @@ public:
 class App : public wxApp {
 public:
   bool OnInit() override {
+    std::vector<std::string> paths;
+    for (int i = 1; i < argc; ++i)
+      paths.push_back(S(wxString(argv[i])));
     auto *f = new Frame;
     f->Show();
+    f->CallAfter([f, paths] { f->openStartup(paths); });
     return true;
   }
 };

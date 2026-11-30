@@ -1,0 +1,1 @@
+GTK3: parsed 28 palettes and verified foreground/background on 7 native widget types.

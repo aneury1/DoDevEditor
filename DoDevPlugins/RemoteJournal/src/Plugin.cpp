@@ -10,6 +10,10 @@ class Journal final : public Plugin {
   struct Capture {
     Session session;
     Table table;
+    ViewId output = 0;
+    std::string target, lastSessionStatus, status, tableValue;
+    unsigned long appliedRevision = ~0UL;
+    std::vector<std::string> lastFilter;
   };
   struct Edit {
     size_t index;
@@ -92,8 +96,12 @@ class Journal final : public Plugin {
   void refresh(ViewId v) {
     auto &a = *captures.at(v);
     auto batch = a.session.rowsAfter(a.table.cursor());
+    a.lastSessionStatus = batch.status;
     a.table.ingest(batch);
-    a.table.rules(rules);
+    if (a.appliedRevision != revision) {
+      a.table.rules(rules);
+      a.appliedRevision = revision;
+    }
     TableData t{
         {"Timestamp", "App ID", "Service", "Level", "Payload", "Marker"}, {}};
     auto start =
@@ -110,11 +118,71 @@ class Journal final : public Plugin {
       }
       t.rows.push_back(std::move(row));
     }
-    ctx_->setValue(v, "logs", encodeTable(t));
-    ctx_->setValue(v, "connection",
-                   batch.status +
-                       " | Received: " + std::to_string(batch.received) +
-                       " | Dropped: " + std::to_string(batch.dropped));
+    auto encoded = encodeTable(t);
+    if (encoded != a.tableValue) {
+      ctx_->setValue(v, "logs", encoded);
+      a.tableValue = std::move(encoded);
+    }
+    auto status = a.target + " | " + batch.status +
+                  " | Received: " + std::to_string(batch.received) +
+                  " | Dropped: " + std::to_string(batch.dropped) +
+                  " | Matching: " + std::to_string(a.table.visible().size());
+    if (status != a.status) {
+      ctx_->setValue(v, "connection", status);
+      a.status = std::move(status);
+    }
+  }
+  std::vector<std::string> filterValues(ViewId v) {
+    return {ctx_->value(v, "quickPayload"), ctx_->value(v, "quickMode"),
+            ctx_->value(v, "quickApp"), ctx_->value(v, "quickFrom"),
+            ctx_->value(v, "quickTo")};
+  }
+  void quickFilter(ViewId v) {
+    auto &a = *captures.at(v);
+    a.lastFilter = filterValues(v);
+    auto &payload = a.lastFilter[0];
+    auto &mode = a.lastFilter[1];
+    auto &app = a.lastFilter[2];
+    auto &from = a.lastFilter[3];
+    auto &to = a.lastFilter[4];
+    TableFilter f;
+    f.applicationId = app;
+    std::string error;
+    if (!TimeRange::parse(from, to, f.time, error))
+      throw std::runtime_error(error);
+    if (payload.size() > 512)
+      throw std::runtime_error("Payload pattern exceeds 512 characters");
+    if (mode == "Regex" && !payload.empty()) {
+      try {
+        f.payloadRegex.emplace(payload,
+                               std::regex::ECMAScript | std::regex::icase);
+      } catch (const std::regex_error &e) {
+        throw std::runtime_error(std::string("Invalid regular expression: ") +
+                                 e.what());
+      }
+    } else
+      f.payload = payload;
+    a.table.filter(std::move(f));
+    ctx_->setValue(v, "status", "");
+    refresh(v);
+  }
+  void selectRecord(ViewId v) {
+    auto &a = *captures.at(v);
+    auto id = ctx_->selectedRow(v, "logs");
+    if (id.empty())
+      return;
+    auto n = std::stoull(id);
+    auto &rows = a.table.rows();
+    auto i = std::find_if(rows.begin(), rows.end(),
+                          [&](const Record &r) { return r.id == n; });
+    if (i == rows.end())
+      return;
+    if (!a.output) {
+      a.output = ctx_->open("journal.payload", OpenMode::NewInstance);
+      ctx_->linkOutput(v, a.output);
+    }
+    ctx_->setValue(a.output, "payload", clean(i->message));
+    ctx_->focusOutput(a.output);
   }
   void publishRules(RuleSet next) {
     if (loadedPath != filterPath())
@@ -229,6 +297,7 @@ class Journal final : public Plugin {
     o.sudoNonInteractive = ctx_->getSetting("sudo") == "true";
     loadRules();
     auto a = std::make_unique<Capture>();
+    a->target = o.user + "@" + o.host + ":" + std::to_string(o.sshPort);
     std::string error;
     bool ok = ctx_->value(v, "auth") == "Password"
                   ? a->session.startPassword(o, std::move(password), &error)
@@ -239,9 +308,10 @@ class Journal final : public Plugin {
     }
     auto tab = ctx_->open("journal.capture", OpenMode::NewInstance);
     captures.emplace(tab, std::move(a));
+    captures.at(tab)->lastFilter = filterValues(tab);
     refresh(tab);
     ctx_->setValue(v, "status",
-                   "Connection started; Refresh capture to view status");
+                   "Connection started; capture updates automatically");
   }
   template <class F> void guarded(ViewId v, F f) {
     try {
@@ -264,7 +334,7 @@ public:
             ctx_->setValue(v, "status", "Profile saved (password excluded)");
           });
         });
-    c.command("journal.open", "Journal Logs",
+    c.command("journal.open", "Remote Journal",
               [this](ViewId) { ctx_->open("journal.workspace"); });
     c.command("journal.start", "Connect SSH",
               [this](ViewId v) { guarded(v, [&] { connect(v); }); });
@@ -274,10 +344,21 @@ public:
       captures.at(v)->session.stop();
       refresh(v);
     });
-    c.command("journal.select", "Select journal record", [](ViewId) {});
+    c.command("journal.select", "Select journal record",
+              [this](ViewId v) { guarded(v, [&] { selectRecord(v); }); });
+    c.command("journal.quick.apply", "Apply quick filters",
+              [this](ViewId v) { guarded(v, [&] { quickFilter(v); }); });
+    c.command("journal.quick.clear", "Clear quick filters", [this](ViewId v) {
+      guarded(v, [&] {
+        for (auto key : {"quickPayload", "quickApp", "quickFrom", "quickTo"})
+          ctx_->setValue(v, key, "");
+        ctx_->setValue(v, "quickMode", "Find");
+        quickFilter(v);
+      });
+    });
     c.command("journal.filters.select", "Select filter", [](ViewId) {});
-    c.command("journal.filters.open", "Journal Filters",
-              [this](ViewId) { ctx_->open("journal.filters"); });
+    c.command("journal.filters.open", "Remote Journal",
+              [this](ViewId) { ctx_->open("journal.workspace"); });
     c.command("journal.filters.reload", "Reload filter JSON", [this](ViewId v) {
       guarded(v, [&] {
         loadRules(true);
@@ -361,13 +442,10 @@ public:
         writeFile(name, t.exportText(visible));
     });
   }
-  void registerMenus(Context &c) override {
-    c.menu("Tools", "journal.open");
-    c.menu("Tools", "journal.filters.open");
-  }
+  void registerMenus(Context &c) override { c.menu("Tools", "journal.open"); }
   void registerWorkspace(Context &c) override {
     c.factory(
-        "journal.workspace", "Journal Logs", ViewLocation::Workspace,
+        "journal.workspace", "Remote Journal", ViewLocation::Workspace,
         [this](ViewId v) {
           auto settings = profile();
           ctx_->textField(v, "host", "SSH host",
@@ -385,13 +463,7 @@ public:
           ctx_->button(v, "connect", "Connect SSH", "journal.start");
           ctx_->button(v, "save", "Save workspace profile",
                        "journal.profile.save");
-          ctx_->textViewer(v, "status",
-                           "Verify host key using OpenSSH first. Password mode "
-                           "requires POSIX sshpass.");
-        });
-    c.factory(
-        "journal.filters", "Journal Filters", ViewLocation::Workspace,
-        [this](ViewId v) {
+          ctx_->label(v, "filterHeading", "Saved journal filters");
           std::string status = "Positive: OR; negative: veto; marker: first "
                                "match. JSON storage: " +
                                pathToUtf8(filterPath());
@@ -414,7 +486,9 @@ public:
           ctx_->button(v, "down", "Move down", "journal.rule.down");
           ctx_->button(v, "apply", "Apply enabled state", "journal.apply");
           ctx_->button(v, "reload", "Reload JSON", "journal.filters.reload");
-          ctx_->textViewer(v, "status", status);
+          ctx_->statusField(v, "status",
+                            status + " | Verify SSH host key first. Password "
+                                     "mode requires POSIX sshpass.");
         });
   }
   void registerEditor(Context &c) override {
@@ -456,26 +530,42 @@ public:
           ctx_->control(v, DODEV2_COLOR, "background", "Marker background",
                         s.background.empty() ? "#815000" : s.background);
         });
-    c.factory("journal.capture", "Journal Capture", ViewLocation::Editor,
-              [this](ViewId v) {
-                ctx_->button(v, "refresh", "Refresh", "journal.refresh");
-                ctx_->button(v, "stop", "Disconnect", "journal.stop");
-                ctx_->textViewer(v, "connection", "Connecting...");
-                ctx_->table(v, "logs",
-                            {{"Timestamp", "App ID", "Service", "Level",
-                              "Payload", "Marker"},
-                             {}},
-                            "journal.select");
-                ctx_->textField(v, "filename", "Export .txt or .sqlite", "");
-                ctx_->control(v, DODEV2_CHECKBOX, "visible",
-                              "Export matching records only", "false");
-                ctx_->button(v, "export", "Export buffered records",
-                             "journal.export");
-              });
+    c.factory(
+        "journal.capture", "Journal Capture", ViewLocation::Editor,
+        [this](ViewId v) {
+          ctx_->statusField(v, "connection", "Connecting...");
+          ctx_->textField(v, "quickPayload", "Payload", "");
+          ctx_->choice(v, "quickMode", "Match mode", "Find", {"Find", "Regex"});
+          ctx_->textField(v, "quickApp", "App ID / name", "");
+          ctx_->textField(v, "quickFrom", "From (UTC)", "");
+          ctx_->textField(v, "quickTo", "To (UTC)", "");
+          ctx_->button(v, "applyQuick", "Apply filters", "journal.quick.apply");
+          ctx_->button(v, "clearQuick", "Clear filters", "journal.quick.clear");
+          ctx_->button(v, "refresh", "Refresh", "journal.refresh");
+          ctx_->button(v, "stop", "Disconnect", "journal.stop");
+          ctx_->statusField(v, "status", "");
+          ctx_->table(
+              v, "logs",
+              {{"Timestamp", "App ID", "Service", "Level", "Payload", "Marker"},
+               {}},
+              "journal.select");
+          ctx_->textField(v, "filename", "Export .txt or .sqlite", "");
+          ctx_->control(v, DODEV2_CHECKBOX, "visible",
+                        "Export matching records only", "false");
+          ctx_->button(v, "export", "Export buffered records",
+                       "journal.export");
+        });
+  }
+  void registerOutput(Context &c) override {
+    c.factory("journal.payload", "Journal Payload", ViewLocation::Output,
+              [this](ViewId v) { ctx_->textViewer(v, "payload", ""); });
   }
   void registerEvents(Context &c) override {
     c.subscribe("view.closed", [this](auto, auto id) {
       auto v = std::stoull(id);
+      for (auto &x : captures)
+        if (x.second->output == v)
+          x.second->output = 0;
       captures.erase(v);
       edits.erase(v);
       if (filterView == v)
@@ -488,6 +578,18 @@ public:
       loadedPath.clear();
       rules = std::make_shared<RuleSet>();
       ++revision;
+    });
+    c.subscribe("ui.tick", [this](auto, auto) {
+      for (auto &x : captures) {
+        auto &a = *x.second;
+        if (filterValues(x.first) != a.lastFilter)
+          guarded(x.first, [&] { quickFilter(x.first); });
+        auto batch = a.session.rowsAfter(a.table.cursor(), false);
+        if (batch.received != a.table.cursor() ||
+            a.appliedRevision != revision ||
+            a.lastSessionStatus != batch.status)
+          refresh(x.first);
+      }
     });
   }
   void onUnload() override {

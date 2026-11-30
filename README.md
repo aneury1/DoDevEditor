@@ -1,3 +1,7 @@
+# Alpha 15 — Native build hotfix
+
+See [Alpha 15 native build guide](docs/ALPHA15_NATIVE_BUILD.md) for the GTK compilation fix and MSVC/MinGW build instructions. The package includes a Linux/Windows native CI workflow.
+
 # Alpha 8 — Syntax highlighting and Journal filters
 
 See [Alpha 8 documentation](docs/ALPHA8_SYNTAX_JOURNAL.md) for per-language and per-theme syntax styles, the graphical Journal filter editor, SSH password authentication, and validation limits. Rebuild the editor and plugins together.
@@ -153,3 +157,23 @@ Files, Search and all loaded plugin Workspace tabs cannot be closed by the user.
 ## Alpha 11 — Recent history
 
 File → Recent Files and File → Recent Folders provide separate persistent lists of the last 20 paths. Selecting a folder follows the normal workspace switch and unsaved-document prompts. Each submenu can clear its own history. See [Alpha 11 documentation](docs/ALPHA11_RECENT_HISTORY.md).
+
+## Alpha 12 — Startup paths and AI providers
+
+Pass `.` or a folder/file path to `DoDevEditorV2`. The AI Assistant supports llama.cpp, OpenAI, Ollama, Mistral, Google Gemini and a custom OpenAI-compatible provider. See [Alpha 12 documentation](docs/ALPHA12_STARTUP_AI.md).
+
+## Alpha 13 — AI request diagnostics
+
+See [Alpha 13 documentation](docs/ALPHA13_AI_REQUEST_OUTPUT.md) for the actual JSON payload and live transport progress in Output. Rebuild host and plugins together.
+
+## Alpha 14 — Theme stability and Remote Journal
+
+See [Alpha 14 documentation](docs/ALPHA14_REMOTE_JOURNAL_THEME.md) for stable tab artwork, unified Remote Journal workspace, live capture filters and one payload output tab per SSH connection. Rebuild the host and plugins together.
+
+## Alpha 16 — Journal workspace upgrade and QR PNG export
+
+The host rejects a legacy Remote Journal module that exposes the two separate Workspace factories. Existing settings store the absolute manifest path, so after rebuilding, disable old Remote Journal and QR Code plugins (if enabled) in **Plugins > Manage installed plugins**, then use **Plugins > Load V2 plugin...** to select the newly built `plugins-v2/remotejournal/plugin.json` and `plugins-v2/qrcode/plugin.json` inside the build directory (or installed prefix). Do not remove your workspace or global plugin storage. The new Remote Journal manifest version is 2.0.0-alpha.10 and QR Code is 2.0.0-alpha.4. The legacy journal filter command is an alias of the single workspace, not a second tab.
+
+In the QR Code workspace, enter text or a supported file/folder payload and click Generate. In the generated QR Preview editor tab click **Save PNG As...**. Choose a destination and confirm replacement if necessary. Each preview saves its original encoded PNG bytes. Cancelling leaves the file system untouched. The optional direct export field remains available.
+
+See [Alpha 16 upgrade instructions](docs/ALPHA16_JOURNAL_QR.md).

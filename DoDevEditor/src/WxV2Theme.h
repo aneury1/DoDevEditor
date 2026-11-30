@@ -2,11 +2,12 @@
 #include <algorithm>
 #include <dodev/themes/ThemeContrast.h>
 #include <dodev/v2/NativeThemeCss.h>
+#include <memory>
 #include <string>
 #include <wx/aui/aui.h>
 #include <wx/dc.h>
 #include <wx/wx.h>
-#if defined(DODEV_GTK3_THEME) && defined(__WXGTK__)
+#if defined(DODEV_GTK3_THEME) && defined(__WXGTK__) && !defined(_WIN32)
 #include <gtk/gtk.h>
 #endif
 namespace dodev::v2 {
@@ -19,27 +20,46 @@ inline wxColour readableWx(const wxColour &f, const wxColour &b) {
 // from system colors. Keep its geometry/hit testing, replace the actual
 // painting.
 class V2TabArt final : public wxAuiGenericTabArt {
-  wxColour panel_, active_, text_, accent_;
+  struct Palette {
+    wxColour panel, active, text, accent;
+    unsigned long revision = 0;
+  };
+  std::shared_ptr<Palette> palette_;
+  unsigned long appliedRevision_ = 0;
+  void syncPalette() {
+    if (appliedRevision_ != palette_->revision) {
+      SetColour(palette_->panel);
+      SetActiveColour(palette_->active);
+      appliedRevision_ = palette_->revision;
+    }
+  }
 
 public:
   V2TabArt(wxColour panel, wxColour active, wxColour text, wxColour accent)
-      : panel_(panel), active_(active), text_(text), accent_(accent) {
+      : palette_(
+            std::make_shared<Palette>(Palette{panel, active, text, accent})) {
     SetColour(panel);
     SetActiveColour(active);
+  }
+  void setPalette(const wxColour &panel, const wxColour &active,
+                  const wxColour &text, const wxColour &accent) {
+    *palette_ = {panel, active, text, accent, palette_->revision + 1};
+    syncPalette();
   }
   wxAuiTabArt *Clone() override { return new V2TabArt(*this); }
   void UpdateColoursFromSystem() override {
     wxAuiGenericTabArt::UpdateColoursFromSystem();
-    SetColour(panel_);
-    SetActiveColour(active_);
+    SetColour(palette_->panel);
+    SetActiveColour(palette_->active);
   }
   void DrawBorder(wxDC &dc, wxWindow *, const wxRect &rect) override {
-    dc.SetPen(wxPen(panel_));
+    dc.SetPen(wxPen(palette_->panel));
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
     dc.DrawRectangle(rect);
   }
   void DrawButton(wxDC &dc, wxWindow *wnd, const wxRect &rect, int id,
                   int state, int orientation, wxRect *out) override {
+    syncPalette();
     wxRect button;
     wxAuiGenericTabArt::DrawButton(dc, wnd, rect, id, state, orientation,
                                    &button);
@@ -49,9 +69,9 @@ public:
       return;
     wxDCClipper clip(dc, button);
     auto bg = (state & (wxAUI_BUTTON_STATE_HOVER | wxAUI_BUTTON_STATE_PRESSED))
-                  ? active_
-                  : panel_;
-    auto fg = readableWx(text_, bg);
+                  ? palette_->active
+                  : palette_->panel;
+    auto fg = readableWx(palette_->text, bg);
     dc.SetPen(*wxTRANSPARENT_PEN);
     dc.SetBrush(wxBrush(bg));
     dc.DrawRectangle(button);
@@ -74,12 +94,13 @@ public:
   }
   void DrawBackground(wxDC &dc, wxWindow *, const wxRect &rect) override {
     dc.SetPen(*wxTRANSPARENT_PEN);
-    dc.SetBrush(wxBrush(panel_));
+    dc.SetBrush(wxBrush(palette_->panel));
     dc.DrawRectangle(rect);
   }
   void DrawTab(wxDC &dc, wxWindow *wnd, const wxAuiNotebookPage &page,
                const wxRect &rect, int state, wxRect *tab, wxRect *button,
                int *extent) override {
+    syncPalette();
     wxRect t, b;
     wxAuiGenericTabArt::DrawTab(dc, wnd, page, rect, state, &t, &b, extent);
     if (tab)
@@ -91,12 +112,13 @@ public:
     if (area.width <= 4 || area.height <= 4)
       return;
     wxDCClipper clip(dc, area);
-    auto bg = page.active ? active_ : panel_;
-    auto fg = readableWx(text_, bg);
+    auto bg = page.active ? palette_->active : palette_->panel;
+    auto fg = readableWx(palette_->text, bg);
     dc.SetPen(*wxTRANSPARENT_PEN);
     dc.SetBrush(wxBrush(bg));
     dc.DrawRectangle(area);
-    dc.SetPen(wxPen(page.active ? accent_ : panel_, page.active ? 2 : 1));
+    dc.SetPen(wxPen(page.active ? palette_->accent : palette_->panel,
+                    page.active ? 2 : 1));
     dc.DrawLine(t.x, t.y + 1, t.GetRight() + 1, t.y + 1);
     dc.SetFont(page.active ? m_selectedFont : m_normalFont);
     dc.SetTextForeground(fg);
@@ -194,18 +216,26 @@ public:
   void applyPalette(const std::string &name, const wxColour &panel,
                     const wxColour &active, const wxColour &text,
                     const wxColour &control, const wxColour &accent) {
-    SetBackgroundColour(panel);
-    SetForegroundColour(readableWx(text, panel));
+    if (GetBackgroundColour() != panel)
+      SetBackgroundColour(panel);
+    auto foreground = readableWx(text, panel);
+    if (GetForegroundColour() != foreground)
+      SetForegroundColour(foreground);
     applyDockArt(m_mgr, panel, panel, control, text);
-    if (paletteName_ != name) {
+    if (auto *art = dynamic_cast<V2TabArt *>(GetArtProvider())) {
+      if (paletteName_ != name)
+        art->setPalette(panel, active, text, accent);
+    } else
       SetArtProvider(new V2TabArt(panel, active, text, accent));
-      paletteName_ = name;
-    }
+    paletteName_ = name;
+    for (auto *child : GetChildren())
+      if (auto *tabs = dynamic_cast<wxAuiTabCtrl *>(child))
+        tabs->Refresh(false);
     Refresh(false);
   }
 };
 inline bool nativePalette(const Roles &roles) {
-#if defined(DODEV_GTK3_THEME) && defined(__WXGTK__)
+#if defined(DODEV_GTK3_THEME) && defined(__WXGTK__) && !defined(_WIN32)
   auto *screen = gdk_screen_get_default();
   if (!screen)
     return false;

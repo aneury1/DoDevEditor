@@ -1,5 +1,6 @@
 #include "WxV2Theme.h"
 #include <iostream>
+#include <map>
 #include <memory>
 #include <wx/dcmemory.h>
 #include <wx/image.h>
@@ -69,6 +70,15 @@ static int verify() {
       !(editor->GetWindowStyleFlag() & wxAUI_NB_CLOSE_ON_ALL_TABS) ||
       !(output->GetWindowStyleFlag() & wxAUI_NB_CLOSE_ON_ALL_TABS))
     result = 8;
+  for (auto *book : {workspace, output, editor}) {
+    book->AddPage(new wxPanel(book), "One");
+    book->AddPage(new wxPanel(book), "Two", true);
+  }
+  std::map<V2Tabs *, wxAuiTabArt *> originalArt;
+  std::map<V2Tabs *, wxWindow *> selectedPages;
+  for (auto *book : {workspace, output, editor})
+    selectedPages[book] = book->GetCurrentPage();
+  frame->Show();
   for (auto &palette : palettes) {
     if (result)
       break;
@@ -78,9 +88,15 @@ static int verify() {
          control = c(roles, "button.background"),
          text = c(roles, "panel.foreground"), accent = c(roles, "accent"),
          window = c(roles, "window.background");
-#if defined(DODEV_GTK3_THEME) && defined(__WXGTK__)
+#if defined(DODEV_GTK3_THEME) && defined(__WXGTK__) && !defined(_WIN32)
     if (!nativePalette(roles)) {
       result = 1;
+      break;
+    }
+#else
+    // wxMSW and other non-GTK ports use the portable AUI painting path.
+    if (nativePalette(roles)) {
+      result = 11;
       break;
     }
 #endif
@@ -99,6 +115,17 @@ static int verify() {
     }
     for (auto *book : {workspace, output, editor}) {
       book->applyPalette(palette.name, panel, active, text, control, accent);
+      if (book->GetPageCount() != 2 || book->GetSelection() != 1 ||
+          book->GetCurrentPage() != selectedPages.at(book)) {
+        result = 9;
+        break;
+      }
+      if (originalArt.count(book) &&
+          originalArt[book] != book->GetArtProvider()) {
+        result = 10;
+        break;
+      }
+      originalArt[book] = book->GetArtProvider();
       auto *art = book->GetAuiManager().GetArtProvider();
       art->UpdateColoursFromSystem();
       if (!dynamic_cast<V2DockArt *>(art) || !painted(*art, book, panel) ||

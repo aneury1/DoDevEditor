@@ -1,0 +1,1 @@
+{"id":"com.dodev.remotejournal","name":"Remote Journal","version":"2.0.0-alpha.9","sdkVersion":2,"entry":{"linux":"legacyjournal.so","windows":"legacyjournal.dll","macos":"legacyjournal.dylib"}}

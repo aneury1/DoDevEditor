@@ -43,8 +43,12 @@ public:
               });
   }
   void registerEditor(Context &c) override {
-    c.factory("qr.preview", "QR Preview", ViewLocation::Editor,
-              [this](ViewId v) { ctx_->image(v, "qr", image); });
+    c.factory(
+        "qr.preview", "QR Preview", ViewLocation::Editor, [this](ViewId v) {
+          ctx_->image(v, "qr", image);
+          ctx_->label(v, "saveHint",
+                      "Save the generated image using Save PNG As... above.");
+        });
   }
 };
 DODEV_EXPORT_PLUGIN(QR)

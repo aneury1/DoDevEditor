@@ -64,6 +64,9 @@ class Host {
   Roles roles_;
   uint64_t next_ = 1;
   unsigned dispatch_ = 0;
+  Dodev2View lastOutputOpen_ = 0;
+  std::map<Dodev2View, Dodev2View> outputParents_;
+  bool valuesChanged_ = false;
   void remove(const std::string &);
   bool destroyView(Dodev2View); // Internal workspace lifecycle only.
   bool submitJob(const std::string &, Dodev2View, Dodev2JobWork,
@@ -82,8 +85,14 @@ public:
   bool unload(const std::string &id);
   bool execute(const std::string &, Dodev2View = 0);
   bool pollJobs();
+  bool pollViews();
   size_t jobCount() const { return jobs_.size(); }
   Dodev2View open(const std::string &, bool = false);
+  Dodev2View takeOutputOpenRequest() {
+    auto id = lastOutputOpen_;
+    lastOutputOpen_ = 0;
+    return id;
+  }
   std::vector<std::pair<std::string, std::string>> workspaceFactories() const;
   bool
       close(Dodev2View); // User-close: permanent Workspace views are protected.

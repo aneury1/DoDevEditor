@@ -261,7 +261,8 @@ bool TableFilter::accepts(const Record &r) const {
          (payloadRegex ? std::regex_search(r.message, *payloadRegex)
                        : contains(r.message, payload)) &&
          contains(r.unit, service) &&
-         contains(r.applicationId, applicationId) &&
+         (contains(r.applicationId, applicationId) ||
+          contains(r.process, applicationId)) &&
          (regex ? std::regex_search(r.text(), *regex)
                 : (text.empty() || contains(r.text(), text)));
 }
