@@ -58,6 +58,7 @@ class Host {
   std::map<Dodev2View, View> views_;
   std::vector<std::string> logs_;
   fs::path home_, workspace_, projectStorage_;
+  std::string fileSelection_;
   std::string document_, documentText_;
   bool documentDirty_ = false, documentAvailable_ = false;
   std::string themeName_ = "VS Code Dark Modern";
@@ -110,6 +111,9 @@ public:
                        const std::string &owner = {}) const;
   const Roles &roles() const { return roles_; }
   const std::string &themeName() const { return themeName_; }
+  void fileSelection(std::string encoded) {
+    fileSelection_ = std::move(encoded);
+  }
   void document(std::string p, std::string text = {}, bool available = false) {
     document_ = std::move(p);
     documentText_ = std::move(text);

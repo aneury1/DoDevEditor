@@ -124,6 +124,10 @@ public:
   void label(ViewId v, const std::string &id, const std::string &text) {
     control(v, DODEV2_LABEL, id, text);
   }
+  void savePath(ViewId v, const std::string &id, const std::string &label,
+                const std::string &value, const std::string &wildcard) {
+    control(v, DODEV2_SAVE_PATH, id, label, value, wildcard);
+  }
   void textField(ViewId v, const std::string &id, const std::string &label,
                  const std::string &val) {
     control(v, DODEV2_TEXT_FIELD, id, label, val);

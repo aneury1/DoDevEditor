@@ -1,0 +1,1 @@
+{"id":"com.dodev.packager","name":"Packager","version":"1.0.0-alpha.1","sdkVersion":2,"entry":{"linux":"packager.so","windows":"packager.dll","macos":"packager.dylib"}}

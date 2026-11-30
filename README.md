@@ -181,3 +181,9 @@ See [Alpha 16 upgrade instructions](docs/ALPHA16_JOURNAL_QR.md).
 ## Alpha 17 — Independent IntelliSense plugin
 
 Adds the 13th V2 plugin, offline keyword/identifier completion, persistent SQLite indexing, native completion popup and a generic size-checked completion API. See [Alpha 17 documentation](docs/ALPHA17_INTELLISENSE.md). Semantic LSP is not included in this initial version.
+
+## Alpha 18 — Packager and File Manager multi-selection
+
+Packager is the 14th independent SDK V2 plugin. Open a workspace, enable Packager, select files with Ctrl-click or Shift-click, and use **Package selected items...** or **Package workspace folder...** from the File Manager context menu. The Packager Workspace tab captures the selection, offers a native Save As browse control and supports raw ZIP or multipart HTTP POST and a small binary-in-QR representation. Existing archives are never intentionally overwritten. See `DoDevPlugins/Packager/README.md` for limits and independent build instructions.
+
+The Files tree supports Copy, Cut, Paste and Delete for multiple items, including folders. It uses an editor-local file clipboard, requires a new destination name (no overwrite), rejects symbolic links and prevents destructive operations on open editor documents or the workspace root. Cut uses filesystem rename and does not fall back to deletion on cross-volume errors. Delete is permanent and requires confirmation. Batch filesystem operations are not transactional; if a later item fails, earlier successful changes remain.

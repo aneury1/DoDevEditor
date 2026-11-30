@@ -11,6 +11,7 @@
 #include <dodev/v2/BackgroundResult.h>
 #include <dodev/v2/CoreSettings.h>
 #include <dodev/v2/Discovery.h>
+#include <dodev/v2/FileOperations.h>
 #include <dodev/v2/Host.h>
 #include <dodev/v2/PluginPreferences.h>
 #include <dodev/v2/PngExport.h>
@@ -493,10 +494,92 @@ class Frame : public wxFrame, public wxEventFilter {
         files_->SetItemHasChildren(child, true);
     }
   }
+  std::vector<fs::path> fileClipboard_;
+  bool cutFiles_ = false;
+  std::vector<fs::path> fileSelection() {
+    wxArrayTreeItemIds ids;
+    files_->GetSelections(ids);
+    std::vector<fs::path> result;
+    for (size_t i = 0; i < ids.GetCount(); ++i) {
+      auto it = fileNodes_.find(ids[i].GetID());
+      if (it != fileNodes_.end())
+        result.push_back(it->second);
+    }
+    return result;
+  }
+  void publishFileSelection() {
+    std::string data;
+    for (auto &p : fileSelection()) {
+      auto value = pathToUtf8(p);
+      data += std::to_string(value.size()) + ":" + value;
+    }
+    host_.fileSelection(std::move(data));
+  }
+  void requireClosed(const std::vector<fs::path> &paths) {
+    for (auto &d : docs_)
+      if (!d.second.empty())
+        for (auto &p : paths)
+          if (fileops::within(p, fs::weakly_canonical(d.second)))
+            throw std::runtime_error(
+                "Close open editor documents in the selection before moving or "
+                "deleting files");
+  }
+  void copyFiles(bool cut) {
+    auto paths = fileops::selected(root_, fileSelection());
+    if (paths.empty())
+      return;
+    fileClipboard_ = std::move(paths);
+    cutFiles_ = cut;
+    SetStatusText(cut ? "Files cut; choose Paste"
+                      : "Files copied; choose Paste");
+  }
+  void pasteFiles(fs::path dest = {}) {
+    if (fileClipboard_.empty())
+      return;
+    if (dest.empty()) {
+      auto paths = fileSelection();
+      if (paths.size() > 1)
+        throw std::runtime_error("Select one paste destination");
+      dest = paths.empty() ? root_ : paths.front();
+    }
+    if (!fs::is_directory(dest))
+      dest = dest.parent_path();
+    try {
+      if (cutFiles_)
+        requireClosed(fileClipboard_);
+      fileops::transfer(root_, fileClipboard_, dest, cutFiles_);
+      if (cutFiles_)
+        fileClipboard_.clear();
+    } catch (...) {
+      resetFiles();
+      throw;
+    }
+    resetFiles();
+  }
+  void deleteFiles() {
+    auto paths = fileops::selected(root_, fileSelection());
+    if (paths.empty())
+      return;
+    requireClosed(paths);
+    if (wxMessageBox(W("Permanently delete " + std::to_string(paths.size()) +
+                       " selected item(s), including folder contents?"),
+                     "Confirm deletion",
+                     wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+      return;
+    try {
+      for (auto &p : paths)
+        fs::remove_all(p);
+    } catch (...) {
+      resetFiles();
+      throw;
+    }
+    resetFiles();
+  }
   void resetFiles() {
     files_->DeleteAllItems();
     fileNodes_.clear();
     populated_.clear();
+    host_.fileSelection({});
     if (root_.empty()) {
       files_->AddRoot("No folder open");
       return;
@@ -978,6 +1061,7 @@ class Frame : public wxFrame, public wxEventFilter {
     clearSearch();
     SlowOperation timing(home_ / "performance.log", "workspace.switch");
     host_.workspace(p, local);
+    fileClipboard_.clear();
     closeTerminals();
     for (auto &d : docs_) {
       auto i = editor_->FindTab(d.first);
@@ -1590,6 +1674,25 @@ class Frame : public wxFrame, public wxEventFilter {
           s->Add(b, 0, wxALL | wxEXPAND, 5);
           b->Bind(wxEVT_BUTTON, [this, cmd = c.command, id = v.id](
                                     wxCommandEvent &) { run(cmd, id); });
+        } else if (c.type == DODEV2_SAVE_PATH) {
+          if (!c.label.empty())
+            s->Add(new wxStaticText(p, wxID_ANY, W(c.label)), 0, wxALL, 5);
+          auto *t = new wxTextCtrl(p, wxID_ANY, W(c.value));
+          s->Add(t, 0, wxALL | wxEXPAND, 5);
+          readOnlyControls_[v.id][c.id] = t;
+          t->Bind(wxEVT_TEXT,
+                  [this, t, id = v.id, key = c.id](wxCommandEvent &) {
+                    syncInput(id, key, S(t->GetValue()));
+                  });
+          auto *b = new wxButton(p, wxID_ANY, "Browse Save As...");
+          s->Add(b, 0, wxALL | wxEXPAND, 5);
+          b->Bind(wxEVT_BUTTON,
+                  [this, t, filter = c.command](wxCommandEvent &) {
+                    wxFileDialog d(this, "Save package", wxEmptyString,
+                                   "package.zip", W(filter), wxFD_SAVE);
+                    if (d.ShowModal() == wxID_OK)
+                      t->SetValue(d.GetPath());
+                  });
         } else if (c.type == DODEV2_TEXT_FIELD ||
                    c.type == DODEV2_TEXT_VIEWER || c.type == DODEV2_TEXT_AREA ||
                    c.type == DODEV2_PASSWORD || c.type == DODEV2_STATUS_FIELD) {
@@ -1636,7 +1739,8 @@ class Frame : public wxFrame, public wxEventFilter {
           wxMemoryInputStream stream(bytes.data(), bytes.size());
           wxImage image(stream, wxBITMAP_TYPE_ANY);
           if (image.IsOk()) {
-            if (v.factory == "qr.preview" && c.id == "qr") {
+            if (c.id == "qr" &&
+                (v.factory == "qr.preview" || v.factory == "packager.qr")) {
               auto *saveButton = new wxButton(p, wxID_ANY, "Save PNG As...");
               s->Add(saveButton, 0, wxALL | wxALIGN_LEFT, 5);
               saveButton->Bind(wxEVT_BUTTON, [this,
@@ -1808,6 +1912,7 @@ class Frame : public wxFrame, public wxEventFilter {
     action([&] {
       SlowOperation timing(home_ / "performance.log", "command:" + cmd);
       updateDocument();
+      publishFileSelection();
       auto *e = active();
       host_.takeOutputOpenRequest();
       if (!host_.execute(cmd, v))
@@ -1816,6 +1921,14 @@ class Frame : public wxFrame, public wxEventFilter {
         applyDocument(e);
       auto requested = host_.takeOutputOpenRequest();
       refresh();
+      if (cmd == "packager.selected" || cmd == "packager.folder") {
+        for (auto &x : host_.views())
+          if (x.second.factory == "packager.workspace" &&
+              pages_.count(x.first)) {
+            showWorkspaceTab(pages_.at(x.first));
+            break;
+          }
+      }
       if (requested && pages_.count(requested)) {
         showPane("output", true);
         output_->SetSelection(output_->FindTab(pages_.at(requested)));
@@ -2190,11 +2303,21 @@ class Frame : public wxFrame, public wxEventFilter {
         e->Redo();
     });
     add(m["Edit"], "Copy\tCtrl+C", [this] {
-      if (auto *e = active())
+      if (wxWindow::FindFocus() == files_)
+        copyFiles(false);
+      else if (auto *e = active())
         e->Copy();
     });
+    add(m["Edit"], "Cut\tCtrl+X", [this] {
+      if (wxWindow::FindFocus() == files_)
+        copyFiles(true);
+      else if (auto *e = active())
+        e->Cut();
+    });
     add(m["Edit"], "Paste\tCtrl+V", [this] {
-      if (auto *e = active())
+      if (wxWindow::FindFocus() == files_)
+        pasteFiles();
+      else if (auto *e = active())
         e->Paste();
     });
     add(m["Selection"], "Select All\tCtrl+A", [this] {
@@ -2269,7 +2392,7 @@ class Frame : public wxFrame, public wxEventFilter {
     add(m["Help"], "Documentation",
         [] { wxLaunchDefaultBrowser("https://simpletransaction.com/editor"); });
     add(m["About"], "About DoDevEditor", [this] {
-      wxMessageBox("DoDevEditor 6.0 alpha.17 — SDK V2 foundation", "About",
+      wxMessageBox("DoDevEditor 6.0 alpha.18 — SDK V2 foundation", "About",
                    wxOK, this);
     });
     std::map<std::string, std::string> last;
@@ -2341,7 +2464,7 @@ public:
     editor_ = new Tabs(this);
     output_ = new Tabs(this);
     files_ = new wxTreeCtrl(workspace_, wxID_ANY, wxDefaultPosition,
-                            wxDefaultSize, wxTR_DEFAULT_STYLE | wxTR_SINGLE);
+                            wxDefaultSize, wxTR_DEFAULT_STYLE | wxTR_MULTIPLE);
     workspace_->AddPage(files_, "Files");
     createSearch();
     resetFiles();
@@ -2396,6 +2519,10 @@ public:
       if (i == fileNodes_.end())
         return;
       auto path = i->second;
+      if (!files_->IsSelected(e.GetItem())) {
+        files_->UnselectAll();
+        files_->SelectItem(e.GetItem());
+      }
       wxMenu m;
       auto add = [&](const wxString &title, std::function<void()> cb) {
         auto id = wxWindow::NewControlId();
@@ -2405,8 +2532,33 @@ public:
       if (fs::is_regular_file(path))
         add("Open", [=] { openFile(path); });
       add("Copy Path", [=] { copyText(pathToUtf8(path)); });
+      add("Copy", [this] { copyFiles(false); });
+      add("Cut", [this] { copyFiles(true); });
+      add("Paste", [this, path] { pasteFiles(path); });
+      add("Delete", [this] { deleteFiles(); });
+      if (host_.commands().count("packager.selected"))
+        add("Package selected items...", [this] { run("packager.selected"); });
+      if (host_.commands().count("packager.folder"))
+        add("Package workspace folder...", [this] { run("packager.folder"); });
       add("Refresh Files", [this] { resetFiles(); });
       files_->PopupMenu(&m);
+    });
+    files_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent &e) {
+      auto key = e.GetKeyCode();
+      if (key == WXK_DELETE) {
+        action([&] { deleteFiles(); });
+        return;
+      }
+      if (e.ControlDown() && (key == 'C' || key == 'X' || key == 'V')) {
+        action([&] {
+          if (key == 'V')
+            pasteFiles();
+          else
+            copyFiles(key == 'X');
+        });
+        return;
+      }
+      e.Skip();
     });
     editor_->Bind(wxEVT_AUINOTEBOOK_PAGE_CHANGED,
                   [this](wxAuiNotebookEvent &e) {

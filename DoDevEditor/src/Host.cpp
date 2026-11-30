@@ -297,7 +297,7 @@ struct Host::Instance {
         auto &x = *static_cast<Instance *>(c);
         auto i = x.host.views_.find(v);
         if (x.stopping || i == x.host.views_.end() || i->second.owner != x.id ||
-            !key(str(id)) || type < 1 || type > DODEV2_STATUS_FIELD)
+            !key(str(id)) || type < 1 || type > DODEV2_SAVE_PATH)
           return 0;
         for (auto &w : i->second.controls)
           if (w.id == id)
@@ -495,13 +495,17 @@ Host::Host(fs::path h) : home_(std::move(h)) { selectTheme(themeName_); }
 std::string Host::metadata(const std::string &k,
                            const std::string &owner) const {
   if (k == "application.version")
-    return "6.0.0-alpha.17";
+    return "6.0.0-alpha.18";
   if (k == "application.name")
     return "DoDevEditor";
   if (k == "application.sdkVersion")
     return "2";
   if (k == "plugin.id")
     return owner;
+  if (k == "capability.save_path")
+    return "1";
+  if (k == "workspace.selection")
+    return fileSelection_;
   if (k == "workspace.path")
     return pathToUtf8(workspace_);
   if (k == "workspace.storage")
@@ -859,6 +863,7 @@ void Host::workspace(const fs::path &p, bool local) {
       destroyView(id);
   }
   document({}, {}, false);
+  fileSelection_.clear();
   workspace_ = next;
   projectStorage_.clear();
   if (!p.empty()) {

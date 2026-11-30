@@ -21,14 +21,14 @@ int main(int argc, char **argv) {
     Host host(base / "home");
     host.workspace(base / "workspace", false);
     auto candidates = discoverPlugins({argv[1]});
-    CHECK(candidates.size() == 13);
+    CHECK(candidates.size() == 14);
     for (auto &p : candidates) {
       std::string err;
       if (!host.load(p.manifest, err))
         throw std::runtime_error(p.id + ": " + err);
       std::cout << p.id << " loaded\n";
     }
-    CHECK(host.pluginIds().size() == 13);
+    CHECK(host.pluginIds().size() == 14);
     auto view = [&](const std::string &factory) {
       for (auto &v : host.views())
         if (v.second.factory == factory)
@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
     CHECK(host.menus().empty());
     CHECK(host.settings().empty());
     std::cout
-        << "All 13 modules loaded, tested selected actions, and unloaded\n";
+        << "All 14 modules loaded, tested selected actions, and unloaded\n";
     return 0;
   } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
